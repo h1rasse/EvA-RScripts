@@ -3,6 +3,7 @@ local EvA = loadstring(game:HttpGet("https://raw.githubusercontent.com/h1rasse/E
 local Window = EvA:CreateWindow({
     Title = "EvA UI Library",
     Subtitle = "Best Client",
+    Icon = "rbxassetid://119960476877944",
     Folder = "EvA_DarkPurple",
     GuiName = "EvA",
     ToggleKey = Enum.KeyCode.RightShift,
@@ -11,7 +12,7 @@ local Window = EvA:CreateWindow({
     Settings = true,
 })
 
-local Main = Window:Tab({ Title = "Main", Icon = "home" })
+local Main = Window:Tab({ Title = "Main", Icon = "rbxassetid://119960476877944" })
 local Controls = Main:Module({
     Title = "Controls",
     Description = "Smoke test untuk komponen dasar EvA.",
