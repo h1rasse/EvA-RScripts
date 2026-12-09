@@ -1,5 +1,3 @@
--- Noxen District UI shell for EvA
--- UI-only template: controls intentionally do not modify gameplay or bypass game systems.
 local EvA = loadstring(game:HttpGet(
     "https://raw.githubusercontent.com/h1rasse/EvA-LuaR.Lib/main/EvA.lua"
 ))()
