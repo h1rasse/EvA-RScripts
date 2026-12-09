@@ -33,8 +33,8 @@ Module:Toggle({
 })
 ```
 
-`Dummy.lua` berisi smoke test untuk widget dasar. Library hasil build ada di `EvA.lua`. Sumber modular ada di `vendor/EvAUI/src`, dan dapat dibuild ulang dengan `node vendor/EvAUI/bundle.mjs`.
+`Dummy.lua` berisi smoke test untuk widget dasar. Library hasil build ada di `EvA.lua`. Versi siap pakai berada di `EvA.lua`; repository sengaja hanya menyimpan hasil bundle agar tetap ringkas.
 
 ## Atribusi dan lisensi
 
-EvA menyertakan dan memodifikasi kode OasisUI yang dibuat oleh Mold53. Kode upstream digunakan berdasarkan MIT License. Teks lisensi asli disimpan di [`vendor/EvAUI/OASISUI-LICENSE`](vendor/EvAUI/OASISUI-LICENSE), sedangkan ringkasan perubahan ada di [`NOTICE.md`](NOTICE.md).
+EvA menyertakan dan memodifikasi kode OasisUI yang dibuat oleh Mold53. Kode upstream digunakan berdasarkan MIT License. Teks lisensi asli disimpan di [`third-party/OASISUI-MIT.txt`](third-party/OASISUI-MIT.txt), sedangkan ringkasan perubahan ada di [`NOTICE.md`](NOTICE.md).

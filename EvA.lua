@@ -7024,7 +7024,7 @@ local Presets = import("Themes/Presets")
 local Theme = {
     Presets = Presets,
     Changed = Signal.new(),
-    Palette = "Sapphire",
+    Palette = "Midnight",
     Current = {} :: { [string]: any },
 }
 
@@ -7242,7 +7242,7 @@ function Theme.Import(data)
 end
 
 do
-    for key, value in Presets.Sapphire do Theme.Current[key] = value end
+    for key, value in Presets.Midnight do Theme.Current[key] = value end
     for key, value in Theme.StyleDefaults do Theme.Current[key] = value end
 end
 
@@ -11801,11 +11801,11 @@ return {
     Order = { "Sapphire", "Obsidian", "Midnight", "Ocean", "Emerald", "Amber", "Crimson", "Rose", "Paper" },
 
     Sapphire = palette({
-        Accent = rgb(78, 132, 255), AccentAlt = rgb(140, 205, 255),
-        Background = rgb(6, 6, 9), BackgroundAlt = rgb(36, 38, 46),
-        Surface = rgb(12, 12, 16), SurfaceHover = rgb(20, 20, 26),
-        Elevated = rgb(24, 25, 32), ElevatedHover = rgb(33, 34, 43),
-        Stroke = rgb(88, 92, 110), Divider = rgb(52, 54, 66),
+        Accent = rgb(164, 92, 255), AccentAlt = rgb(220, 170, 255),
+        Background = rgb(7, 5, 12), BackgroundAlt = rgb(34, 21, 58),
+        Surface = rgb(12, 9, 20), SurfaceHover = rgb(23, 16, 38),
+        Elevated = rgb(29, 20, 46), ElevatedHover = rgb(42, 29, 64),
+        Stroke = rgb(104, 78, 142), Divider = rgb(60, 43, 86),
     }),
 
     -- greyscale
