@@ -1907,7 +1907,7 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local MarketplaceService = game:GetService("MarketplaceService")
 
-local EvA = loadstring(game:HttpGet("https://raw.githubusercontent.com/h1rasse/EvA-VD/main/EvA.lua"))()
+local EvA = loadstring(game:HttpGet("https://raw.githubusercontent.com/h1rasse/EvA-RScripts/main/EvA.lua"))()
 local Window = EvA:CreateWindow({
     Title = "EvA",
     Subtitle = "Violance District",
