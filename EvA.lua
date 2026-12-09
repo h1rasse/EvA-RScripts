@@ -215,13 +215,17 @@ function EvA:CreateWindow(options)
 
     local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800, 600)
     local mobile = options.Mobile == true or (UserInputService.TouchEnabled and (not UserInputService.KeyboardEnabled or viewport.X < 900))
-    local width = mobile and math.clamp(viewport.X - 28, 300, 360) or math.clamp(window.Size.X.Offset, 420, 760)
-    local height = mobile and math.clamp(viewport.Y - 34, 360, 500) or math.clamp(window.Size.Y.Offset, 380, 680)
     local inset = Vector2.new(0, 0)
     pcall(function() inset = GuiService:GetGuiInset() end)
     local safeTop = inset.Y + 8
-    local safeBottom = viewport.Y - 8
-    local centerY = math.clamp((safeTop + safeBottom) / 2, safeTop + height / 2, safeBottom - height / 2)
+    local safeBottom = math.max(safeTop + 240, viewport.Y - 8)
+    local availableHeight = math.max(240, safeBottom - safeTop - 8)
+    local requestedHeight = mobile and math.max(240, viewport.Y - 34) or math.clamp(window.Size.Y.Offset, 280, 680)
+    local height = math.min(requestedHeight, math.min(mobile and 500 or 680, availableHeight))
+    local availableWidth = math.max(280, viewport.X - 8)
+    local requestedWidth = mobile and math.max(280, viewport.X - 28) or math.clamp(window.Size.X.Offset, 420, 760)
+    local width = math.min(requestedWidth, math.min(mobile and 360 or 760, availableWidth))
+    local centerY = (safeTop + safeBottom) / 2
 
     local shadow = create("Frame", {Name = "Shadow", BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.86, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(viewport.X / 2, centerY + 5), Size = UDim2.fromOffset(width + 12, height + 12), ZIndex = 1}, gui)
     corner(shadow, window.Theme.Corner or 8)
