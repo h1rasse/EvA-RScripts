@@ -1005,21 +1005,24 @@ if not okKB then KeybindsConfig = nil end
 local triggeredThisCheck = false
 local lastGoalRot = nil
 local lastLineRot = nil
+local lastDiff = nil
+local lastSkillGui = nil
+
+-- Trap results are still normalized server-side when the executor supports hooks.
 if not (getgenv and getgenv()._EvATrapSkillHooked) and hookmetamethod and getnamecallmethod then
     if getgenv then getgenv()._EvATrapSkillHooked = true end
     local oldTrapNc
     oldTrapNc = hookmetamethod(game, "__namecall", function(self, ...)
         local st = getgenv and getgenv()._EvADistState
-        if st and not st.destroyed and st.autoTrapSkillCheck and not checkcaller() and getnamecallmethod() == "FireServer" and self.Name == "TrapSkillResult" then
+        local method = getnamecallmethod()
+        if st and not st.destroyed and st.autoTrapSkillCheck and method == "FireServer" and self.Name == "TrapSkillResult" then
             local args = { ... }
             for i, v in ipairs(args) do
                 if type(v) == "boolean" then
                     args[i] = true
                 elseif type(v) == "string" then
                     local low = string.lower(v)
-                    if low == "fail" or low == "miss" or low == "bad" then
-                        args[i] = "Perfect"
-                    end
+                    if low == "fail" or low == "miss" or low == "bad" then args[i] = "Perfect" end
                 end
             end
             return oldTrapNc(self, table.unpack(args))
@@ -1027,105 +1030,157 @@ if not (getgenv and getgenv()._EvATrapSkillHooked) and hookmetamethod and getnam
         return oldTrapNc(self, ...)
     end)
 end
-local function fireSkillCheckInput(actionBtn)
-    local keyName = (KeybindsConfig and typeof(KeybindsConfig.getRaw) == "function" and KeybindsConfig.getRaw("skillcheck")) or "Space"
-    local fakeInput
-    if keyName == "MouseButton1" or keyName == "MouseButton2" then
-        fakeInput = { UserInputType = Enum.UserInputType[keyName], KeyCode = Enum.KeyCode.Unknown, UserInputState = Enum.UserInputState.Begin }
-    else
-        fakeInput = { UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode[keyName] or Enum.KeyCode.Space, UserInputState = Enum.UserInputState.Begin }
+
+local function findSkillObject(root, ...)
+    if not root then return nil end
+    local names = { ... }
+    for _, name in ipairs(names) do
+        local obj = root:FindFirstChild(name, true)
+        if obj then return obj end
     end
-    if typeof(getconnections) == "function" then
-        for _, c in ipairs(getconnections(UserInputService.InputBegan)) do
-            pcall(function() c:Fire(fakeInput, false) end)
+    return nil
+end
+
+local function skillObjectVisible(obj, root)
+    if not obj or not obj:IsA("GuiObject") then return false end
+    local cur = obj
+    while cur and cur ~= root do
+        if cur:IsA("GuiObject") and not cur.Visible then return false end
+        cur = cur.Parent
+    end
+    return true
+end
+
+local function normalizeSkillKey(raw)
+    if raw == nil then return "Space", Enum.KeyCode.Space end
+    local text = tostring(raw)
+    local name = text:match("Enum%.[^%.]+%.(.+)$") or text
+    name = name:gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "MouseButton1" or name == "MouseButton2" then
+        return name, Enum.UserInputType[name]
+    end
+    local key = Enum.KeyCode[name]
+    if key then return name, key end
+    return "Space", Enum.KeyCode.Space
+end
+
+local function fireSkillCheckInput(actionBtn)
+    local rawKey = "Space"
+    if KeybindsConfig and typeof(KeybindsConfig.getRaw) == "function" then
+        local ok, value = pcall(KeybindsConfig.getRaw, "skillcheck")
+        if ok and value ~= nil then rawKey = value end
+    end
+    local keyName, inputCode = normalizeSkillKey(rawKey)
+
+    -- First use the game's own button callback when available. This is more
+    -- reliable than synthetic InputBegan events and works on touch/mobile UI.
+    if actionBtn and actionBtn.Parent and actionBtn:IsA("GuiButton") then
+        pcall(function() actionBtn:Activate() end)
+        if typeof(firesignal) == "function" then
+            pcall(function() firesignal(actionBtn.MouseButton1Click) end)
+            pcall(function() firesignal(actionBtn.MouseButton1Down) end)
         end
     end
+
     pcall(function()
         if keyName == "MouseButton1" then
             VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-            task.delay(0.03, function() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1) end) end)
+            task.delay(0.025, function() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1) end) end)
         elseif keyName == "MouseButton2" then
             VirtualInputManager:SendMouseButtonEvent(0, 0, 1, true, game, 1)
-            task.delay(0.03, function() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 1, false, game, 1) end) end)
+            task.delay(0.025, function() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 1, false, game, 1) end) end)
         else
-            local kc = Enum.KeyCode[keyName] or Enum.KeyCode.Space
-            VirtualInputManager:SendKeyEvent(true, kc, false, game)
-            task.delay(0.03, function() pcall(function() VirtualInputManager:SendKeyEvent(false, kc, false, game) end) end)
+            VirtualInputManager:SendKeyEvent(true, inputCode, false, game)
+            task.delay(0.025, function() pcall(function() VirtualInputManager:SendKeyEvent(false, inputCode, false, game) end) end)
         end
     end)
-    if actionBtn and actionBtn.Parent then
-        pcall(function()
-            if actionBtn:IsA("GuiButton") then actionBtn:Activate() end
-        end)
-        if typeof(firesignal) == "function" then
-            pcall(firesignal, actionBtn.MouseButton1Down)
-        end
-    end
 end
+
+local function resetSkillState()
+    triggeredThisCheck = false
+    lastGoalRot = nil
+    lastLineRot = nil
+    lastDiff = nil
+    lastSkillGui = nil
+end
+
+local function angleDistance(a, b)
+    local d = math.abs((a - b) % 360)
+    return math.min(d, 360 - d)
+end
+
 local connSkill = RunService.RenderStepped:Connect(function()
-    if state.destroyed or (not state.autoSkillCheck and not state.autoTrapSkillCheck) then return end
+    if state.destroyed or (not state.autoSkillCheck and not state.autoTrapSkillCheck) then
+        resetSkillState()
+        return
+    end
     local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    local scGui = pg and pg:FindFirstChild("SkillCheckPromptGui")
-    local frame = scGui and (scGui:FindFirstChild("Check") or scGui:FindFirstChildWhichIsA("Frame"))
-    if not scGui or not scGui.Enabled or not frame or not frame.Visible then
-        triggeredThisCheck = false
-        lastGoalRot = nil
-        lastLineRot = nil
+    local scGui = pg and (pg:FindFirstChild("SkillCheckPromptGui", true) or pg:FindFirstChild("SkillCheck", true))
+    if not scGui or (scGui:IsA("LayerCollector") and not scGui.Enabled) then
+        resetSkillState()
         return
     end
-    local line = frame:FindFirstChild("Line") or scGui:FindFirstChild("Line", true)
-    local goal = frame:FindFirstChild("Goal") or scGui:FindFirstChild("Goal", true)
-    local trapGoal = frame:FindFirstChild("TrapGoal") or scGui:FindFirstChild("TrapGoal", true)
-    local trapPerfect = frame:FindFirstChild("TrapPerfect") or scGui:FindFirstChild("TrapPerfect", true)
-    local actionBtn = frame:FindFirstChild("Action") or scGui:FindFirstChild("Action", true)
-    local isTrapSkill = (trapGoal and trapGoal.Visible) or (trapPerfect and trapPerfect.Visible)
-    if not line or not line.Visible then
-        triggeredThisCheck = false
-        lastGoalRot = nil
-        lastLineRot = nil
+
+    -- Do not assume that Check is a Frame or a direct child. The game has used
+    -- Frame, ImageLabel and nested containers across updates.
+    local line = findSkillObject(scGui, "Line", "Needle", "Indicator")
+    local goal = findSkillObject(scGui, "Goal", "Success", "SuccessZone")
+    local trapGoal = findSkillObject(scGui, "TrapGoal")
+    local trapPerfect = findSkillObject(scGui, "TrapPerfect", "Perfect")
+    local actionBtn = findSkillObject(scGui, "Action", "Confirm", "Input")
+    if not line or not skillObjectVisible(line, scGui) then
+        resetSkillState()
         return
     end
-    if isTrapSkill then
-        if not state.autoTrapSkillCheck then return end
-        local targetObj = (trapPerfect and trapPerfect.Visible and trapPerfect) or trapGoal
-        if not targetObj then return end
-        local curLineRot = (tonumber(line.Rotation) or 0) % 360
-        local curTargetRot = (tonumber(targetObj.Rotation) or 0) % 360
-        if lastLineRot ~= nil and ((curLineRot - lastLineRot) % 360) > 300 then
-            triggeredThisCheck = false
+
+    if lastSkillGui ~= scGui then
+        resetSkillState()
+        lastSkillGui = scGui
+    end
+
+    local isTrapSkill = (trapPerfect and skillObjectVisible(trapPerfect, scGui)) or (trapGoal and skillObjectVisible(trapGoal, scGui))
+    local targetObj = isTrapSkill and ((trapPerfect and skillObjectVisible(trapPerfect, scGui) and trapPerfect) or trapGoal) or goal
+    if not targetObj or not skillObjectVisible(targetObj, scGui) then
+        resetSkillState()
+        lastSkillGui = scGui
+        return
+    end
+    if isTrapSkill and not state.autoTrapSkillCheck then return end
+    if not isTrapSkill and not state.autoSkillCheck then return end
+
+    local lineRot = (tonumber(line.Rotation) or 0) % 360
+    local targetRot = (tonumber(targetObj.Rotation) or 0) % 360
+    local diff = (lineRot - targetRot) % 360
+
+    -- The original game art places the needle about 109 degrees from the
+    -- zone's Rotation. Use a wider detection band and crossing detection so a
+    -- fast needle cannot skip the narrow 103..115 degree interval.
+    local hit = angleDistance(diff, 109) <= (isTrapSkill and 16 or 20)
+    if lastDiff ~= nil then
+        local moved = angleDistance(diff, lastDiff)
+        if moved < 180 and not hit and angleDistance(lastDiff, 109) > (isTrapSkill and 16 or 20) and moved >= 1 then
+            -- A render frame can jump across the exact sweet spot; fire once
+            -- when the needle crosses the target direction.
+            local crossed = (lastDiff < 109 and diff > 109) or (lastDiff > 109 and diff < 109)
+            if crossed then hit = true end
         end
-        if lastGoalRot ~= nil and math.abs(curTargetRot - lastGoalRot) > 1 then
-            triggeredThisCheck = false
-        end
-        lastLineRot = curLineRot
-        lastGoalRot = curTargetRot
-        local diff = (curLineRot - curTargetRot) % 360
-        if not triggeredThisCheck and diff >= 105 and diff <= 113 then
-            triggeredThisCheck = true
-            fireSkillCheckInput(actionBtn)
-            task.delay(0.12, function()
-                triggeredThisCheck = false
-            end)
-        end
-        return
     end
-    if not state.autoSkillCheck or not goal or not goal.Visible then
-        triggeredThisCheck = false
-        lastGoalRot = nil
-        lastLineRot = nil
-        return
-    end
-    local lRot = (tonumber(line.Rotation) or 0) % 360
-    local gRot = (tonumber(goal.Rotation) or 0) % 360
-    if lastGoalRot ~= nil and math.abs(gRot - lastGoalRot) > 0.5 then
+    if lastGoalRot ~= nil and angleDistance(targetRot, lastGoalRot) > 2 then
         triggeredThisCheck = false
     end
-    local diff = (lRot - gRot) % 360
-    if not triggeredThisCheck and diff >= 103 and diff <= 115 then
+    if lastLineRot ~= nil and angleDistance(lineRot, lastLineRot) > 300 then
+        triggeredThisCheck = false
+    end
+    if hit and not triggeredThisCheck then
         triggeredThisCheck = true
-        lastGoalRot = gRot
         fireSkillCheckInput(actionBtn)
+        task.delay(isTrapSkill and 0.16 or 0.22, function()
+            if not state.destroyed then triggeredThisCheck = false end
+        end)
     end
+    lastGoalRot = targetRot
+    lastLineRot = lineRot
+    lastDiff = diff
 end)
 
 -- Section 1: Animation-Driven Auto Parry, Parry Circle, Face Cone
