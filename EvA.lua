@@ -7,8 +7,25 @@ local HttpService = game:GetService("HttpService")
 local TextService = game:GetService("TextService")
 
 local LocalPlayer = Players.LocalPlayer
-local ProtectGui = (syn and syn.protect_gui) or (protectgui) or function() end
-local Parent = (gethui and gethui()) or (cloneref and cloneref(game:GetService("CoreGui"))) or game:GetService("CoreGui")
+local ProtectGui = function(gui)
+    local protector = (syn and syn.protect_gui) or protectgui
+    if type(protector) == "function" then pcall(protector, gui) end
+end
+local function resolveParent()
+    if type(gethui) == "function" then
+        local ok, result = pcall(gethui)
+        if ok and result then return result end
+    end
+    local coreGui = game:GetService("CoreGui")
+    if type(cloneref) == "function" then
+        local ok, result = pcall(cloneref, coreGui)
+        if ok and result then coreGui = result end
+    end
+    local ok = pcall(function() return coreGui.Name end)
+    if ok then return coreGui end
+    return LocalPlayer:WaitForChild("PlayerGui")
+end
+local Parent = resolveParent()
 
 local Themes = {
     Dark = {
@@ -109,8 +126,7 @@ function EvA:CreateWindow(options)
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
         IgnoreGuiInset = true
     })
-    local ok = pcall(function() ProtectGui(gui) end)
-    if not ok then end
+    ProtectGui(gui)
     local parentOk = pcall(function() gui.Parent = Parent end)
     if not parentOk then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
     window.Gui = gui
