@@ -1910,10 +1910,10 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local EvA = loadstring(game:HttpGet("https://raw.githubusercontent.com/h1rasse/EvA-LuaR.Lib/main/EvA.lua"))()
 local Window = EvA:CreateWindow({
     Title = "EvA",
-    Subtitle = "Evade utility",
+    Subtitle = "Violance District",
     Icon = "eva-logo",
-    Folder = "EvA_Evade",
-    GuiName = "EvA",
+    Folder = "Violance_District_EvA",
+    GuiName = "ViolanceDistrictEvA",
     ToggleKey = Enum.KeyCode.RightShift,
     Theme = "Midnight",
     Search = true,
@@ -1931,10 +1931,10 @@ end
 
 local function makeTab(title, icon)
     local tab = Window:Tab({ Title = title, Icon = icon or "sparkles" })
-    local current = tab:Module({ Title = title, Opened = true })
+    local current = tab:Section({ Title = title, Opened = true })
     local obj = { Tab = tab, Module = current }
     function obj:AddSection(name)
-        self.Module = self.Tab:Module({ Title = name, Opened = true })
+        self.Module = self.Tab:Section({ Title = name, Opened = true })
     end
     function obj:AddToggle(label, default, callback)
         return self.Module:Toggle({ Title = label, Default = default == true, Flag = makeFlag("EvA_", label), Callback = callback })
@@ -2068,6 +2068,20 @@ local SettingsTab = makeTab("EvA Settings", "settings")
 SettingsTab:AddSection("Interface")
 SettingsTab:AddColorSwatches("Interface Color", { {name="Emerald", color=Color3.fromRGB(52,211,153)}, {name="White", color=Color3.fromRGB(255,255,255)}, {name="Purple", color=Color3.fromRGB(168,85,247)}, {name="Cyan", color=Color3.fromRGB(56,189,248)}, {name="Rose", color=Color3.fromRGB(244,63,94)}, {name="Amber", color=Color3.fromRGB(251,191,36)} }, function(col, name) EvA:SetAccent(col); EvAHub:Notify("Theme", "Accent color set to " .. tostring(name), 2.2) end)
 SettingsTab:AddDropdown("Language", {"English", "Português (BR)"}, "English", function(choice) EvAHub.Language = choice == "Português (BR)" and "PT" or "EN" end)
+SettingsTab:AddToggle("Performance HUD", false, function(on)
+    if Window.SetWatermark then pcall(function() Window:SetWatermark(on) end) end
+    if Window.SetWatermarkText then pcall(function() Window:SetWatermarkText(on and "Violance District" or "") end) end
+end)
+SettingsTab:AddToggle("Performance Mode", false, function(on)
+    local Lighting = game:GetService("Lighting")
+    if on then
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 100000
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then pcall(function() obj.Enabled = false end) end
+        end
+    end
+end)
 SettingsTab:AddKeybind("Panel Keybind", Enum.KeyCode.RightShift, function(newKey) EvAHub:Notify("Keybind", "Toggle key set to " .. newKey.Name, 2) end)
 SettingsTab:AddSection("Server")
 SettingsTab:AddDropdownWithAction("Server Hop", {"Empty", "Random", "Populated"}, "Random", "Join", function(mode)
@@ -2092,4 +2106,4 @@ SettingsTab:AddButton("Rejoin Current Server", function() EvAHub:Notify("Server"
 SettingsTab:AddInputWithAction("Job ID...", "Join", function(jobId) local clean = string.gsub(tostring(jobId or ""), "^%s*(.-)%s*$", "%1"); if clean ~= "" then EvAHub:Notify("Server", "Joining Job ID...", 2.5); pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, clean, LocalPlayer) end) end end)
 SettingsTab:AddButton("Copy Current Job ID", function() local jid=tostring(game.JobId or ""); local fn=setclipboard or toclipboard; if fn and jid~="" then pcall(fn,jid); EvAHub:Notify("Server","Job ID copied to clipboard!",2.2) end end)
 
-EvAHub:Notify("EvA", "Interface loaded successfully!", 3)
+EvAHub:Notify("Violance District", "Interface loaded successfully!", 3)
