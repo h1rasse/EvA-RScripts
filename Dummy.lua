@@ -89,7 +89,7 @@ Controls:CreateKeybind({
 })
 Controls:CreateColorPicker({
     Name = "ColorPicker",
-    Default = Color3.fromRGB(112, 93, 255),
+    Default = Color3.fromRGB(61, 224, 208),
     Flag = "DummyColor",
     Callback = function(color) end
 })
