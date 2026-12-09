@@ -3,6 +3,7 @@ local Lib = loadstring(game:HttpGet("https://raw.githubusercontent.com/h1rasse/E
 local Window = Lib:CreateWindow({
     Title = "EvA UI Library",
     Size = UDim2.fromOffset(620, 500),
+    Mobile = true,
     Keybind = Enum.KeyCode.RightShift,
     ConfigName = "EvA_Dummy",
     ThemeName = "Dark"

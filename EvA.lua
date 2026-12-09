@@ -132,9 +132,9 @@ function EvA:CreateWindow(options)
     window.Gui = gui
 
     local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800, 600)
-    local mobile = UserInputService.TouchEnabled and (not UserInputService.KeyboardEnabled or viewport.X < 900)
-    local width = mobile and math.clamp(viewport.X - 28, 320, 480) or math.clamp(window.Size.X.Offset, 420, 760)
-    local height = mobile and math.clamp(viewport.Y - 34, 360, 560) or math.clamp(window.Size.Y.Offset, 380, 680)
+    local mobile = options.Mobile == true or (UserInputService.TouchEnabled and (not UserInputService.KeyboardEnabled or viewport.X < 900))
+    local width = mobile and math.clamp(viewport.X - 28, 300, 360) or math.clamp(window.Size.X.Offset, 420, 760)
+    local height = mobile and math.clamp(viewport.Y - 34, 360, 500) or math.clamp(window.Size.Y.Offset, 380, 680)
 
     local root = create("Frame", {
         Name = "Window",
