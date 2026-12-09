@@ -30,30 +30,22 @@ local Parent = resolveParent()
 
 local Themes = {
     Dark = {
-        Background = Color3.fromRGB(18, 19, 24),
-        Surface = Color3.fromRGB(25, 27, 34),
-        Surface2 = Color3.fromRGB(32, 34, 43),
-        Border = Color3.fromRGB(55, 59, 72),
-        Text = Color3.fromRGB(242, 244, 248),
-        Muted = Color3.fromRGB(150, 155, 168),
-        Accent = Color3.fromRGB(112, 93, 255),
-        Accent2 = Color3.fromRGB(144, 127, 255),
-        Positive = Color3.fromRGB(75, 205, 139),
-        Warning = Color3.fromRGB(245, 183, 76),
-        Negative = Color3.fromRGB(238, 91, 108)
+        Bg = Color3.fromRGB(13, 15, 14),
+        Surface = Color3.fromRGB(19, 22, 20),
+        Surface2 = Color3.fromRGB(27, 31, 28),
+        Border = Color3.fromRGB(53, 61, 55),
+        Text = Color3.fromRGB(236, 242, 236),
+        TextDim = Color3.fromRGB(145, 157, 147),
+        Accent = Color3.fromRGB(184, 243, 74)
     },
     Light = {
-        Background = Color3.fromRGB(244, 245, 248),
-        Surface = Color3.fromRGB(255, 255, 255),
-        Surface2 = Color3.fromRGB(235, 237, 243),
-        Border = Color3.fromRGB(215, 218, 228),
-        Text = Color3.fromRGB(28, 30, 38),
-        Muted = Color3.fromRGB(105, 110, 124),
-        Accent = Color3.fromRGB(91, 74, 226),
-        Accent2 = Color3.fromRGB(117, 99, 242),
-        Positive = Color3.fromRGB(38, 166, 105),
-        Warning = Color3.fromRGB(211, 139, 24),
-        Negative = Color3.fromRGB(211, 61, 80)
+        Bg = Color3.fromRGB(242, 244, 240),
+        Surface = Color3.fromRGB(250, 251, 248),
+        Surface2 = Color3.fromRGB(231, 235, 229),
+        Border = Color3.fromRGB(196, 204, 194),
+        Text = Color3.fromRGB(26, 31, 27),
+        TextDim = Color3.fromRGB(100, 112, 101),
+        Accent = Color3.fromRGB(113, 157, 35)
     }
 }
 
@@ -61,6 +53,16 @@ local function merge(base, extra)
     local result = {}
     for key, value in pairs(base) do result[key] = value end
     for key, value in pairs(extra or {}) do result[key] = value end
+    return result
+end
+
+local function mergeTheme(base, extra)
+    local result = merge(base, extra)
+    local aliases = {Background = "Bg", Muted = "TextDim", Accent2 = "Accent", Positive = "Accent", Warning = "Accent", Negative = "Accent"}
+    for oldName, newName in pairs(aliases) do
+        if extra and extra[oldName] ~= nil then result[newName] = extra[oldName] end
+        result[oldName] = nil
+    end
     return result
 end
 
@@ -93,8 +95,13 @@ local function padding(parent, left, top, right, bottom)
 end
 
 local function bindHover(button, normal, hovered)
-    button.MouseEnter:Connect(function() tween(button, {BackgroundColor3 = hovered}, 0.12) end)
-    button.MouseLeave:Connect(function() tween(button, {BackgroundColor3 = normal}, 0.16) end)
+    local outline = button:FindFirstChildOfClass("UIStroke")
+    local scale = button:FindFirstChildOfClass("UIScale")
+    if not scale then scale = Instance.new("UIScale"); scale.Scale = 1; scale.Parent = button end
+    button.MouseEnter:Connect(function() if outline then tween(outline, {Color = hovered}, 0.12) end end)
+    button.MouseLeave:Connect(function() if outline then tween(outline, {Color = normal}, 0.16) end end)
+    button.InputBegan:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then tween(scale, {Scale = 0.97}, 0.08) end end)
+    button.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then tween(scale, {Scale = 1}, 0.12) end end)
 end
 
 local function safeConfigName(name)
@@ -106,7 +113,7 @@ function EvA:CreateWindow(options)
     local window = {
         Title = options.Title or options.Name or "EvA",
         Size = options.Size or UDim2.fromOffset(590, 460),
-        Theme = merge(Themes.Dark, options.Theme),
+        Theme = mergeTheme(Themes.Dark, options.Theme),
         ThemeName = options.ThemeName or "Dark",
         ConfigName = safeConfigName(options.ConfigName or "EvAConfig"),
         Tabs = {},
@@ -118,7 +125,7 @@ function EvA:CreateWindow(options)
 
     if type(options.Theme) == "string" and Themes[options.Theme] then
         window.ThemeName = options.Theme
-        window.Theme = merge(Themes[options.Theme])
+        window.Theme = mergeTheme(Themes[options.Theme])
     end
 
     local gui = create("ScreenGui", {
@@ -141,25 +148,34 @@ function EvA:CreateWindow(options)
     local safeBottom = viewport.Y - 8
     local centerY = math.clamp((safeTop + safeBottom) / 2, safeTop + height / 2, safeBottom - height / 2)
 
+    local shadow = create("ImageLabel", {Name = "Shadow", Image = "rbxassetid://1316045217", ImageColor3 = window.Theme.Bg, ImageTransparency = 0.62, ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(10, 10, 118, 118), BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(viewport.X / 2, centerY + 5), Size = UDim2.fromOffset(width + 24, height + 24), ZIndex = 1}, gui)
+
     local root = create("Frame", {
         Name = "Window",
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromOffset(viewport.X / 2, centerY),
         Size = UDim2.fromOffset(width, height),
-        BackgroundColor3 = window.Theme.Background,
+        BackgroundColor3 = window.Theme.Bg,
         BorderSizePixel = 0,
+        ZIndex = 2,
         ClipsDescendants = true
     }, gui)
     corner(root, 12)
     stroke(root, window.Theme.Border, 0.15)
     window.Root = root
 
-    local top = create("Frame", {Name = "Topbar", Size = UDim2.new(1, 0, 0, 54), BackgroundColor3 = window.Theme.Surface, BorderSizePixel = 0}, root)
+    local top = create("Frame", {Name = "Topbar", Size = UDim2.new(1, 0, 0, 54), BackgroundColor3 = window.Theme.Surface, BorderSizePixel = 0, ZIndex = 3}, root)
     corner(top, 12)
     local topMask = create("Frame", {Size = UDim2.new(1, 0, 0, 16), Position = UDim2.new(0, 0, 1, -16), BackgroundColor3 = window.Theme.Surface, BorderSizePixel = 0}, top)
-    local title = create("TextLabel", {Text = window.Title, Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = window.Theme.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(18, 0), Size = UDim2.new(1, -110, 1, 0)}, top)
-    local minimize = create("TextButton", {Text = "−", Font = Enum.Font.GothamBold, TextSize = 22, TextColor3 = window.Theme.Muted, AutoButtonColor = false, BackgroundTransparency = 1, Position = UDim2.new(1, -72, 0, 0), Size = UDim2.fromOffset(34, 54)}, top)
-    local close = create("TextButton", {Text = "×", Font = Enum.Font.GothamBold, TextSize = 22, TextColor3 = window.Theme.Muted, AutoButtonColor = false, BackgroundTransparency = 1, Position = UDim2.new(1, -38, 0, 0), Size = UDim2.fromOffset(34, 54)}, top)
+    local title = create("TextLabel", {Text = string.upper(window.Title), Font = Enum.Font.GothamBold, TextSize = 15, TextColor3 = window.Theme.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(18, 0), Size = UDim2.new(1, -110, 1, 0)}, top)
+    local titleRule = create("Frame", {BackgroundColor3 = window.Theme.Accent, BorderSizePixel = 0, Position = UDim2.fromOffset(18, 41), Size = UDim2.fromOffset(24, 2)}, top)
+    local minimize = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Position = UDim2.new(1, -72, 0, 0), Size = UDim2.fromOffset(34, 54)}, top)
+    local close = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Position = UDim2.new(1, -38, 0, 0), Size = UDim2.fromOffset(34, 54)}, top)
+    create("Frame", {BackgroundColor3 = window.Theme.TextDim, BorderSizePixel = 0, Position = UDim2.fromOffset(9, 26), Size = UDim2.fromOffset(16, 2)}, minimize)
+    create("Frame", {BackgroundColor3 = window.Theme.TextDim, BorderSizePixel = 0, Position = UDim2.fromOffset(9, 26), Size = UDim2.fromOffset(16, 2), Rotation = 45}, close)
+    create("Frame", {BackgroundColor3 = window.Theme.TextDim, BorderSizePixel = 0, Position = UDim2.fromOffset(9, 26), Size = UDim2.fromOffset(16, 2), Rotation = -45}, close)
+    stroke(minimize, window.Theme.Border, 1)
+    stroke(close, window.Theme.Border, 1)
     window.Topbar = top
     window.TitleLabel = title
     window.MinimizeButton = minimize
@@ -170,7 +186,7 @@ function EvA:CreateWindow(options)
     padding(tabsScroll, 9, 12, 9, 12)
     local tabsLayout = create("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, tabsScroll)
 
-    local content = create("Frame", {Name = "Content", Size = UDim2.new(1, -(mobile and 104 or 132), 1, -54), Position = UDim2.new(0, mobile and 104 or 132, 0, 54), BackgroundColor3 = window.Theme.Background, BorderSizePixel = 0}, root)
+    local content = create("Frame", {Name = "Content", Size = UDim2.new(1, -(mobile and 104 or 132), 1, -54), Position = UDim2.new(0, mobile and 104 or 132, 0, 54), BackgroundColor3 = window.Theme.Bg, BorderSizePixel = 0}, root)
     local contentScroll = create("ScrollingFrame", {BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 3, ScrollBarImageColor3 = window.Theme.Border}, content)
     padding(contentScroll, 15, 15, 15, 30)
     local contentLayout = create("UIListLayout", {Padding = UDim.new(0, 12), SortOrder = Enum.SortOrder.LayoutOrder}, contentScroll)
@@ -193,6 +209,7 @@ function EvA:CreateWindow(options)
             local x = math.clamp(startPos.X.Offset + delta.X, width / 2 + 4, viewport.X - width / 2 - 4)
             local y = math.clamp(startPos.Y.Offset + delta.Y, safeTop + height / 2, safeBottom - height / 2)
             root.Position = UDim2.fromOffset(x, y)
+            shadow.Position = UDim2.fromOffset(x, y + 5)
         end
     end)
 
@@ -210,16 +227,17 @@ function EvA:CreateWindow(options)
     function window:SetVisible(value) setVisible(value) end
     function window:Destroy() gui:Destroy() end
     function window:SetTheme(theme, custom)
-        if type(theme) == "table" then window.Theme = merge(window.Theme, theme) elseif Themes[theme] then window.Theme = merge(Themes[theme]) elseif custom then window.Theme = merge(window.Theme, custom) end
+        if type(theme) == "table" then window.Theme = mergeTheme(window.Theme, theme) elseif Themes[theme] then window.Theme = mergeTheme(Themes[theme]) elseif custom then window.Theme = mergeTheme(window.Theme, custom) end
         window:RefreshTheme()
     end
     function window:RefreshTheme()
-        root.BackgroundColor3 = window.Theme.Background
+        root.BackgroundColor3 = window.Theme.Bg
         top.BackgroundColor3 = window.Theme.Surface
         topMask.BackgroundColor3 = window.Theme.Surface
         tabsPanel.BackgroundColor3 = window.Theme.Surface
-        content.BackgroundColor3 = window.Theme.Background
+        content.BackgroundColor3 = window.Theme.Bg
         title.TextColor3 = window.Theme.Text
+        titleRule.BackgroundColor3 = window.Theme.Accent
         for _, object in ipairs(window.Elements) do
             if object.ThemeRefresh then object:ThemeRefresh(window.Theme) end
         end
@@ -229,15 +247,17 @@ function EvA:CreateWindow(options)
         data = data or {}
         local kind = string.lower(data.Type or "info")
         local color = window.Theme.Accent
-        if kind == "warn" or kind == "warning" then color = window.Theme.Warning elseif kind == "error" then color = window.Theme.Negative elseif kind == "success" then color = window.Theme.Positive end
-        local card = create("Frame", {Size = UDim2.new(1, 0, 0, 72), BackgroundColor3 = window.Theme.Surface, BorderSizePixel = 0, BackgroundTransparency = 1}, notifications)
+        if kind == "warn" or kind == "warning" then color = window.Theme.Accent elseif kind == "error" then color = window.Theme.Accent elseif kind == "success" then color = window.Theme.Accent end
+        local lifespan = data.Duration or duration or 4
+        local card = create("Frame", {Size = UDim2.new(1, 0, 0, 72), Position = UDim2.new(1, 20, 0, 0), BackgroundColor3 = window.Theme.Surface, BorderSizePixel = 0, BackgroundTransparency = 1}, notifications)
         corner(card, 9)
-        local bar = create("Frame", {Size = UDim2.fromOffset(4, 72), BackgroundColor3 = color, BorderSizePixel = 0}, card)
-        corner(bar, 4)
+        local bar = create("Frame", {Size = UDim2.fromOffset(3, 72), BackgroundColor3 = color, BorderSizePixel = 0}, card)
         local heading = create("TextLabel", {Text = data.Title or "Notification", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = window.Theme.Text, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(16, 10), Size = UDim2.new(1, -24, 0, 18)}, card)
-        local body = create("TextLabel", {Text = tostring(data.Content or data.Message or ""), Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = window.Theme.Muted, BackgroundTransparency = 1, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Position = UDim2.fromOffset(16, 31), Size = UDim2.new(1, -24, 0, 32)}, card)
-        tween(card, {BackgroundTransparency = 0}, 0.18)
-        task.delay(data.Duration or duration or 4, function()
+        local body = create("TextLabel", {Text = tostring(data.Content or data.Message or ""), Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = window.Theme.TextDim, BackgroundTransparency = 1, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Position = UDim2.fromOffset(16, 31), Size = UDim2.new(1, -24, 0, 32)}, card)
+        local progress = create("Frame", {BackgroundColor3 = color, BorderSizePixel = 0, Position = UDim2.new(0, 0, 1, -2), Size = UDim2.new(1, 0, 0, 2)}, card)
+        tween(card, {BackgroundTransparency = 0, Position = UDim2.new(0, 0, 0, 0)}, 0.2)
+        tween(progress, {Size = UDim2.new(0, 0, 0, 2)}, lifespan)
+        task.delay(lifespan, function()
             if card.Parent then
                 local out = tween(card, {BackgroundTransparency = 1, Position = UDim2.new(1, 20, 0, 0)}, 0.2)
                 out.Completed:Connect(function() card:Destroy() end)
@@ -272,7 +292,6 @@ function EvA:CreateWindow(options)
         content.Visible = not window.Minimized
         local target = window.Minimized and 54 or height
         tween(root, {Size = UDim2.fromOffset(width, target)}, 0.2)
-        minimize.Text = window.Minimized and "+" or "−"
     end)
     close.MouseButton1Click:Connect(function() window:SetVisible(false) end)
     bindHover(minimize, window.Theme.Surface, window.Theme.Surface2)
@@ -284,7 +303,7 @@ function EvA:CreateWindow(options)
     end)
 
     if mobile then
-        local floating = create("TextButton", {Name = "MobileToggle", Text = "E", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = window.Theme.Text, AutoButtonColor = false, BackgroundColor3 = window.Theme.Accent, AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromOffset(viewport.X - 14, viewport.Y - 14), Size = UDim2.fromOffset(44, 44), ZIndex = 90}, gui)
+        local floating = create("TextButton", {Name = "MobileToggle", Text = "E", Font = Enum.Font.GothamBold, TextSize = 15, TextColor3 = window.Theme.Text, AutoButtonColor = false, BackgroundColor3 = window.Theme.Accent, AnchorPoint = Vector2.new(1, 1), Position = UDim2.fromOffset(viewport.X - 14, viewport.Y - 14), Size = UDim2.fromOffset(44, 44), ZIndex = 90}, gui)
         corner(floating, 22)
         stroke(floating, window.Theme.Border, 0.1)
         floating.MouseButton1Click:Connect(function() window:Toggle() end)
@@ -308,8 +327,9 @@ function EvA:CreateWindow(options)
 
     function window:CreateTab(name, icon)
         local tab = {Name = name, Elements = {}}
-        local tabButton = create("TextButton", {Text = tostring(name), Font = Enum.Font.GothamMedium, TextSize = mobile and 11 or 12, TextColor3 = window.Theme.Muted, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, BackgroundColor3 = window.Theme.Surface, Size = UDim2.new(1, 0, 0, 40)}, tabsScroll)
-        corner(tabButton, 7)
+        local tabButton = create("TextButton", {Text = string.upper(tostring(name)), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = window.Theme.TextDim, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, BackgroundColor3 = window.Theme.Surface, Size = UDim2.new(1, 0, 0, 40)}, tabsScroll)
+        corner(tabButton, 4)
+        stroke(tabButton, window.Theme.Border, 1)
         padding(tabButton, 14, 0, 6, 0)
         local tabIndicator = create("Frame", {BackgroundColor3 = window.Theme.Accent, BorderSizePixel = 0, Position = UDim2.fromOffset(5, 12), Size = UDim2.fromOffset(3, 16), Visible = false}, tabButton)
         corner(tabIndicator, 2)
@@ -319,11 +339,11 @@ function EvA:CreateWindow(options)
         function tab:Select()
             for _, other in ipairs(window.Tabs) do
                 other.Page.Visible = false
-                tween(other.Button, {BackgroundColor3 = window.Theme.Surface, TextColor3 = window.Theme.Muted}, 0.14)
+                tween(other.Button, {BackgroundColor3 = window.Theme.Surface, TextColor3 = window.Theme.TextDim}, 0.14)
                 if other.Indicator then other.Indicator.Visible = false end
             end
             tab.Page.Visible = true
-            tween(tab.Button, {BackgroundColor3 = window.Theme.Accent, TextColor3 = window.Theme.Text}, 0.16)
+            tween(tab.Button, {BackgroundColor3 = window.Theme.Surface, TextColor3 = window.Theme.Accent}, 0.16)
             tabIndicator.Visible = true
             window.ActiveTab = tab
         end
@@ -331,7 +351,7 @@ function EvA:CreateWindow(options)
         bindHover(tabButton, window.Theme.Surface, window.Theme.Surface2)
         function tab:CreateSection(sectionName)
             local section = {Name = sectionName, Page = page}
-            local header = create("TextLabel", {Text = string.upper(tostring(sectionName)), Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = window.Theme.Muted, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 20)}, page)
+            local header = create("TextLabel", {Text = string.upper(tostring(sectionName)), Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = window.Theme.TextDim, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 20)}, page)
             function section:CreateButton(config) return tab:CreateButton(config) end
             function section:CreateToggle(config) return tab:CreateToggle(config) end
             function section:CreateSlider(config) return tab:CreateSlider(config) end
@@ -343,24 +363,25 @@ function EvA:CreateWindow(options)
             return section
         end
         function tab:CreateLabel(text)
-            local label = create("TextLabel", {Text = tostring(text or ""), Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = window.Theme.Muted, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 24), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1}, page)
+            local label = create("TextLabel", {Text = tostring(text or ""), Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = window.Theme.TextDim, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 24), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1}, page)
             return label
         end
         local function addRow(config, rowHeight)
             config = config or {}
-            local row = create("Frame", {Size = UDim2.new(1, 0, 0, rowHeight or 52), BackgroundColor3 = window.Theme.Surface, BorderSizePixel = 0}, page)
-            corner(row, 8)
+            local row = create("Frame", {Size = UDim2.new(1, 0, 0, rowHeight or 52), BackgroundTransparency = 1, BorderSizePixel = 0}, page)
+            local separator = create("Frame", {BackgroundColor3 = window.Theme.Border, BackgroundTransparency = 0.25, BorderSizePixel = 0, Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1)}, row)
             local nameLabel = create("TextLabel", {Text = tostring(config.Name or "Element"), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = window.Theme.Text, BackgroundTransparency = 1, TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0.42, -18, 1, 0)}, row)
-            local element = {Row = row, NameLabel = nameLabel, ConfigKey = config.Flag or config.Name}
+            local element = {Row = row, NameLabel = nameLabel, Separator = separator, ConfigKey = config.Flag or config.Name}
             table.insert(window.Elements, element)
             table.insert(tab.Elements, element)
             return row, element
         end
         function tab:CreateButton(config)
             local row, element = addRow(config)
-            local button = create("TextButton", {Text = config.Text or "Click", Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = window.Theme.Text, AutoButtonColor = false, BackgroundColor3 = window.Theme.Accent, Position = UDim2.new(1, -116, 0.5, -20), Size = UDim2.fromOffset(104, 40)}, row)
+            local button = create("TextButton", {Text = config.Text or "Click", Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = window.Theme.Text, AutoButtonColor = false, BackgroundColor3 = window.Theme.Surface2, Position = UDim2.new(1, -116, 0.5, -20), Size = UDim2.fromOffset(104, 40)}, row)
             corner(button, 6)
-            bindHover(button, window.Theme.Accent, window.Theme.Accent2)
+            stroke(button, window.Theme.Border, 0)
+            bindHover(button, window.Theme.Border, window.Theme.Accent)
             button.MouseButton1Click:Connect(function() if config.Callback then task.spawn(config.Callback) end end)
             function element:ThemeRefresh(theme) row.BackgroundColor3 = theme.Surface; nameLabel.TextColor3 = theme.Text; button.BackgroundColor3 = theme.Accent end
             return element
@@ -371,6 +392,7 @@ function EvA:CreateWindow(options)
             local value = config.Default == true
             local track = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = value and window.Theme.Accent or window.Theme.Surface2, Position = UDim2.new(1, -62, 0.5, -14), Size = UDim2.fromOffset(48, 28)}, row)
             corner(track, 12)
+            stroke(track, window.Theme.Border, 0)
             local knob = create("Frame", {BackgroundColor3 = window.Theme.Text, Position = value and UDim2.new(1, -21, 0.5, -8) or UDim2.fromOffset(5, 4), Size = UDim2.fromOffset(16, 16)}, track)
             corner(knob, 8)
             function element:SetValue(newValue, silent) value = newValue == true; tween(track, {BackgroundColor3 = value and window.Theme.Accent or window.Theme.Surface2}, 0.15); tween(knob, {Position = value and UDim2.new(1, -21, 0.5, -8) or UDim2.fromOffset(5, 4)}, 0.15); if not silent and config.Callback then task.spawn(config.Callback, value) end end
@@ -383,7 +405,7 @@ function EvA:CreateWindow(options)
         function tab:CreateSlider(config)
             config = config or {}; local min, max = config.Min or 0, config.Max or 100; local value = math.clamp(config.Default or min, min, max)
             local row, element = addRow(config, 64)
-            local valueLabel = create("TextLabel", {Text = tostring(value), Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = window.Theme.Accent2, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -54, 0, 9), Size = UDim2.fromOffset(40, 18)}, row)
+            local valueLabel = create("TextLabel", {Text = tostring(value), Font = Enum.Font.Code, TextSize = 13, TextColor3 = window.Theme.Accent, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -54, 0, 9), Size = UDim2.fromOffset(40, 18)}, row)
             local bar = create("Frame", {BackgroundColor3 = window.Theme.Surface2, Position = UDim2.new(0, 14, 1, -19), Size = UDim2.new(1, -28, 0, 6)}, row); corner(bar, 3)
             local fill = create("Frame", {BackgroundColor3 = window.Theme.Accent, Size = UDim2.new((value - min) / (max - min), 0, 1, 0)}, bar); corner(fill, 3)
             local hit = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 24), Position = UDim2.new(0, 0, 0.5, 0)}, row)
@@ -391,13 +413,13 @@ function EvA:CreateWindow(options)
             function element:SetValue(v, silent) setFromX(bar.AbsolutePosition.X + bar.AbsoluteSize.X * ((math.clamp(v, min, max) - min) / (max - min)), silent) end
             function element:GetValue() return value end
             hit.InputBegan:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then setFromX(input.Position.X); local connection; connection = UserInputService.InputChanged:Connect(function(changed) if changed.UserInputType == Enum.UserInputType.MouseMovement or changed.UserInputType == Enum.UserInputType.Touch then setFromX(changed.Position.X) end end); input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End and connection then connection:Disconnect() end end) end end)
-            function element:ThemeRefresh(theme) row.BackgroundColor3 = theme.Surface; nameLabel.TextColor3 = theme.Text; valueLabel.TextColor3 = theme.Accent2; bar.BackgroundColor3 = theme.Surface2; fill.BackgroundColor3 = theme.Accent end
+            function element:ThemeRefresh(theme) row.BackgroundColor3 = theme.Surface; nameLabel.TextColor3 = theme.Text; valueLabel.TextColor3 = theme.Accent; bar.BackgroundColor3 = theme.Surface2; fill.BackgroundColor3 = theme.Accent end
             return element
         end
         function tab:CreateDropdown(config)
             config = config or {}; local values = config.Values or {}; local multi = config.Multi == true; local selected = multi and {} or config.Default
             local row, element = addRow(config, 52)
-            local selector = create("TextButton", {Text = multi and "Select..." or tostring(selected or "Select..."), Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = window.Theme.Muted, AutoButtonColor = false, BackgroundColor3 = window.Theme.Surface2, TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.new(0.44, 0, 0.5, -20), Size = UDim2.new(0.56, -14, 0, 40)}, row); corner(selector, 6); padding(selector, 10, 0, 8, 0)
+            local selector = create("TextButton", {Text = multi and "Select..." or tostring(selected or "Select..."), Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = window.Theme.TextDim, AutoButtonColor = false, BackgroundColor3 = window.Theme.Surface2, TextTruncate = Enum.TextTruncate.AtEnd, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.new(0.44, 0, 0.5, -20), Size = UDim2.new(0.56, -14, 0, 40)}, row); corner(selector, 6); stroke(selector, window.Theme.Border, 0); padding(selector, 10, 0, 8, 0)
             local menuHeight = math.min(#values * 30 + 18, 170)
             local menu = create("Frame", {Visible = false, ZIndex = 100, BackgroundColor3 = window.Theme.Surface, BorderSizePixel = 0, Size = UDim2.fromOffset(180, menuHeight)}, gui); corner(menu, 6); stroke(menu, window.Theme.Border, 0.1)
             local list = create("UIListLayout", {Padding = UDim.new(0, 2)}, menu); padding(menu, 5, 5, 5, 5)
@@ -414,7 +436,7 @@ function EvA:CreateWindow(options)
                 menu.Visible = true
             end
             local function display() if multi then local names = {}; for item, on in pairs(selected) do if on then table.insert(names, tostring(item)) end end; selector.Text = #names > 0 and table.concat(names, ", ") or "Select..." else selector.Text = tostring(selected or "Select...") end end
-            for _, item in ipairs(values) do local option = create("TextButton", {Text = tostring(item), Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = window.Theme.Text, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 28), ZIndex = 101}, menu); padding(option, 6, 0, 4, 0); option.MouseButton1Click:Connect(function() if multi then selected[item] = not selected[item] else selected = item; closeMenu() end; display(); if config.Callback then task.spawn(config.Callback, selected) end end) end
+            for _, item in ipairs(values) do local option = create("TextButton", {Text = tostring(item), Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = window.Theme.Text, TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 28), ZIndex = 101}, menu); padding(option, 6, 0, 4, 0); option.MouseButton1Click:Connect(function() if multi then selected[item] = not selected[item] else selected = item; closeMenu() end; display(); if config.Callback then task.spawn(config.Callback, selected) end end) end
             selector.MouseButton1Click:Connect(function() if menu.Visible then closeMenu() else openMenu() end end)
             UserInputService.InputBegan:Connect(function(input)
                 if menu.Visible and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
@@ -427,21 +449,21 @@ function EvA:CreateWindow(options)
             contentScroll:GetPropertyChangedSignal("CanvasPosition"):Connect(closeMenu)
             function element:SetValue(v, silent) selected = v; display(); if not silent and config.Callback then task.spawn(config.Callback, selected) end end
             function element:GetValue() return selected end
-            function element:ThemeRefresh(theme) row.BackgroundColor3 = theme.Surface; nameLabel.TextColor3 = theme.Text; selector.BackgroundColor3 = theme.Surface2; selector.TextColor3 = theme.Muted; menu.BackgroundColor3 = theme.Surface end
+            function element:ThemeRefresh(theme) row.BackgroundColor3 = theme.Surface; nameLabel.TextColor3 = theme.Text; selector.BackgroundColor3 = theme.Surface2; selector.TextColor3 = theme.TextDim; menu.BackgroundColor3 = theme.Surface end
             return element
         end
         function tab:CreateTextBox(config)
             config = config or {}; local row, element = addRow(config)
-            local box = create("TextBox", {Text = config.Default or "", PlaceholderText = config.Placeholder or "Enter text...", Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = window.Theme.Text, PlaceholderColor3 = window.Theme.Muted, ClearTextOnFocus = false, BackgroundColor3 = window.Theme.Surface2, Position = UDim2.new(0.44, 0, 0.5, -20), Size = UDim2.new(0.56, -14, 0, 40)}, row); corner(box, 6); padding(box, 9, 0, 9, 0)
+            local box = create("TextBox", {Text = config.Default or "", PlaceholderText = config.Placeholder or "Enter text...", Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = window.Theme.Text, PlaceholderColor3 = window.Theme.TextDim, ClearTextOnFocus = false, BackgroundColor3 = window.Theme.Surface2, Position = UDim2.new(0.44, 0, 0.5, -20), Size = UDim2.new(0.56, -14, 0, 40)}, row); corner(box, 6); stroke(box, window.Theme.Border, 0); padding(box, 9, 0, 9, 0)
             box.FocusLost:Connect(function() if config.Callback then task.spawn(config.Callback, box.Text) end end)
             function element:SetValue(value, silent) box.Text = tostring(value); if not silent and config.Callback then task.spawn(config.Callback, box.Text) end end
             function element:GetValue() return box.Text end
-            function element:ThemeRefresh(theme) row.BackgroundColor3 = theme.Surface; nameLabel.TextColor3 = theme.Text; box.BackgroundColor3 = theme.Surface2; box.TextColor3 = theme.Text; box.PlaceholderColor3 = theme.Muted end
+            function element:ThemeRefresh(theme) row.BackgroundColor3 = theme.Surface; nameLabel.TextColor3 = theme.Text; box.BackgroundColor3 = theme.Surface2; box.TextColor3 = theme.Text; box.PlaceholderColor3 = theme.TextDim end
             return element
         end
         function tab:CreateKeybind(config)
             config = config or {}; local row, element = addRow(config); local key = config.Default or Enum.KeyCode.RightShift
-            local button = create("TextButton", {Text = key.Name, Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = window.Theme.Text, AutoButtonColor = false, BackgroundColor3 = window.Theme.Surface2, Position = UDim2.new(1, -116, 0.5, -20), Size = UDim2.fromOffset(104, 40)}, row); corner(button, 6)
+            local button = create("TextButton", {Text = key.Name, Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = window.Theme.Text, AutoButtonColor = false, BackgroundColor3 = window.Theme.Surface2, Position = UDim2.new(1, -116, 0.5, -20), Size = UDim2.fromOffset(104, 40)}, row); corner(button, 6); stroke(button, window.Theme.Border, 0)
             button.MouseButton1Click:Connect(function() button.Text = "..."; local connection; connection = UserInputService.InputBegan:Connect(function(input) if input.KeyCode ~= Enum.KeyCode.Unknown then key = input.KeyCode; button.Text = key.Name; connection:Disconnect(); if config.Callback then task.spawn(config.Callback, key) end end end) end)
             function element:SetValue(value, silent) key = value; button.Text = value.Name or tostring(value); if not silent and config.Callback then task.spawn(config.Callback, key) end end
             function element:GetValue() return key end
