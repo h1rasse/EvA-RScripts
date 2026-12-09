@@ -7375,6 +7375,19 @@ function Util.Icon(icon, props)
     props = props or {}
     local color = props.Color or "TextDim"
     props.Color = nil
+    if icon == "eva-logo" then
+        -- Native EvA mark: no uploaded Roblox asset or external image is required.
+        local theme = props.Theme or {}
+        theme.ImageColor3 = nil
+        theme.TextColor3 = theme.TextColor3 or "Accent"
+        props.Theme = theme
+        props.Text = "EvA"
+        props.TextSize = props.TextSize or 9
+        props.Font = props.Font or Enum.Font.GothamBold
+        props.TextXAlignment = Enum.TextXAlignment.Center
+        props.TextYAlignment = Enum.TextYAlignment.Center
+        return Util.New("TextLabel", props)
+    end
     props.Image = Util.IconId(icon) or ""
     props.ScaleType = props.ScaleType or Enum.ScaleType.Fit
     local theme = props.Theme or {}
