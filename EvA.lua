@@ -103,7 +103,7 @@ end
 
 local function create(className, properties, parent)
     local object = Instance.new(className)
-    for key, value in pairs(properties or {}) do object[key] = value end
+    for key, value in pairs(properties or {}) do pcall(function() object[key] = value end) end
     object.Parent = parent
     return object
 end
@@ -205,7 +205,8 @@ function EvA:CreateWindow(options)
     local mobile = options.Mobile == true or (UserInputService.TouchEnabled and (not UserInputService.KeyboardEnabled or viewport.X < 900))
     local width = mobile and math.clamp(viewport.X - 28, 300, 360) or math.clamp(window.Size.X.Offset, 420, 760)
     local height = mobile and math.clamp(viewport.Y - 34, 360, 500) or math.clamp(window.Size.Y.Offset, 380, 680)
-    local inset = GuiService:GetGuiInset()
+    local inset = Vector2.new(0, 0)
+    pcall(function() inset = GuiService:GetGuiInset() end)
     local safeTop = inset.Y + 8
     local safeBottom = viewport.Y - 8
     local centerY = math.clamp((safeTop + safeBottom) / 2, safeTop + height / 2, safeBottom - height / 2)

@@ -6,18 +6,19 @@ local Window = Lib:CreateWindow({
     Mobile = true,
     Keybind = Enum.KeyCode.RightShift,
     ConfigName = "EvA_Dummy",
-    ThemeName = "Dark"
+    ThemeName = "GlassDark"
 })
 
-local Main = Window:CreateTab("Main", "◆")
-local Controls = Main:CreateSection("Controls")
+local Main = Window:CreateTab({Name = "Main", Icon = "lucide:home"})
+local Controls = Main:CreateSection({Name = "Controls", Icon = "lucide:sliders-horizontal"})
 
 Controls:CreateLabel("Dummy ini menguji komponen EvA pada PC dan mobile.")
 Controls:CreateButton({
     Name = "Notification",
     Text = "Test",
+    Icon = "lucide:bell",
     Callback = function()
-        Window:Notify({Title = "EvA", Content = "Button berhasil ditekan.", Type = "info", Duration = 3})
+        Window:Notify({Title = "EvA", Content = "Button berhasil ditekan.", Type = "info", Icon = "lucide:bell", Duration = 3})
     end
 })
 Controls:CreateToggle({
@@ -73,7 +74,7 @@ Controls:CreateColorPicker({
     Callback = function(color) end
 })
 
-local Extras = Window:CreateTab("Extras", "◇")
+local Extras = Window:CreateTab({Name = "Extras", Icon = "lucide:settings"})
 local ExtraSection = Extras:CreateSection("Utilities")
 ExtraSection:CreateLabel("Tekan RightShift untuk hide/show window.")
 ExtraSection:CreateButton({
