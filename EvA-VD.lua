@@ -1986,6 +1986,40 @@ local function makeTab(title, icon)
     return obj
 end
 
+local HttpService = game:GetService("HttpService")
+local StatsService = game:GetService("Stats")
+local SAVE_FILE = "violance_district_eva.json"
+local SavedState = {}
+pcall(function()
+    local rf = readfile or (syn and syn.readfile)
+    local isf = isfile or (syn and syn.isfile)
+    if rf and (not isf or isf(SAVE_FILE)) then
+        local raw = rf(SAVE_FILE)
+        if raw and #raw > 1 then
+            local ok, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
+            if ok and type(decoded) == "table" then SavedState = decoded end
+        end
+    end
+end)
+local function SaveConfig()
+    pcall(function()
+        local wf = writefile or (syn and syn.writefile)
+        if wf then wf(SAVE_FILE, HttpService:JSONEncode(SavedState)) end
+    end)
+end
+local function SaveVal(key, value)
+    SavedState[key] = value
+    SaveConfig()
+end
+local function LoadVal(key, fallback)
+    if SavedState[key] ~= nil then return SavedState[key] end
+    return fallback
+end
+local function Track(conn)
+    if conn then table.insert(extraConns, conn) end
+    return conn
+end
+
 local function SyncSavedToggle(label, field, defaultVal)
     local v = LoadVal("toggle:" .. label, defaultVal) == true
     DIST_API.state[field] = v
@@ -2067,21 +2101,254 @@ CombatTab:AddToggle("Show Face Cone", SyncSavedToggle("Show Face Cone", "showFac
 local SettingsTab = makeTab("EvA Settings", "settings")
 SettingsTab:AddSection("Interface")
 SettingsTab:AddColorSwatches("Interface Color", { {name="Emerald", color=Color3.fromRGB(52,211,153)}, {name="White", color=Color3.fromRGB(255,255,255)}, {name="Purple", color=Color3.fromRGB(168,85,247)}, {name="Cyan", color=Color3.fromRGB(56,189,248)}, {name="Rose", color=Color3.fromRGB(244,63,94)}, {name="Amber", color=Color3.fromRGB(251,191,36)} }, function(col, name) EvA:SetAccent(col); EvAHub:Notify("Theme", "Accent color set to " .. tostring(name), 2.2) end)
-SettingsTab:AddDropdown("Language", {"English", "Português (BR)"}, "English", function(choice) EvAHub.Language = choice == "Português (BR)" and "PT" or "EN" end)
-SettingsTab:AddToggle("Performance HUD", false, function(on)
-    if Window.SetWatermark then pcall(function() Window:SetWatermark(on) end) end
-    if Window.SetWatermarkText then pcall(function() Window:SetWatermarkText(on and "Violance District" or "") end) end
-end)
-SettingsTab:AddToggle("Performance Mode", false, function(on)
-    local Lighting = game:GetService("Lighting")
-    if on then
-        Lighting.GlobalShadows = false
-        Lighting.FogEnd = 100000
-        for _, obj in ipairs(workspace:GetDescendants()) do
-            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then pcall(function() obj.Enabled = false end) end
+local HubI18nEnToPt = {
+    ["Main"] = "Principal",
+    ["Combat"] = "Combate",
+    ["Visuals"] = "Visuais",
+    ["Player"] = "Jogador",
+    ["Settings"] = "Configurações",
+    ["AUTOMATION"] = "AUTOMAÇÃO",
+    ["TARGETING"] = "MIRA",
+    ["ESP"] = "ESP",
+    ["MOVEMENT"] = "MOVIMENTO",
+    ["GLOBAL CONFIG"] = "CONFIGURAÇÃO GLOBAL",
+    ["Auto Farm"] = "Auto Farm",
+    ["Farm Mode"] = "Modo de Farm",
+    ["Nearest"] = "Mais Próximo",
+    ["Highest Level"] = "Maior Nível",
+    ["Boss Only"] = "Apenas Boss",
+    ["Teleport to Safe Zone"] = "Teleportar para Zona Segura",
+    ["Silent Aim"] = "Mira Silenciosa",
+    ["Silent Aim Keybind"] = "Tecla da Mira Silenciosa",
+    ["Hitboxes"] = "Partes do Corpo",
+    ["Head"] = "Cabeça",
+    ["Torso"] = "Tronco",
+    ["Left Arm"] = "Braço Esquerdo",
+    ["Right Arm"] = "Braço Direito",
+    ["FOV Radius"] = "Raio do FOV",
+    ["Player ESP"] = "ESP de Jogadores",
+    ["PLAYER ESP"] = "ESP DE JOGADORES",
+    ["World ESP"] = "ESP do Mapa",
+    ["WORLD ESP"] = "ESP DO MAPA",
+    ["Helpers"] = "Auxílios",
+    ["PLAYER HELPERS"] = "AUXÍLIOS DO JOGADOR",
+    ["Map"] = "Mapa",
+    ["MAP"] = "MAPA",
+    ["ESP Master"] = "Ativar ESP Geral",
+    ["Killer Aura"] = "Aura do Killer",
+    ["Survivor Aura"] = "Aura dos Sobreviventes",
+    ["Player Names"] = "Nomes dos Jogadores",
+    ["Generator Aura"] = "Aura dos Geradores",
+    ["Generator Progress"] = "Progresso do Gerador",
+    ["Window Aura"] = "Aura das Janelas",
+    ["Pallet Aura"] = "Aura dos Pallets",
+    ["Exit Aura"] = "Aura das Saídas",
+    ["Hook Aura"] = "Aura dos Ganchos",
+    ["Trap Aura"] = "Aura das Armadilhas",
+    ["Auto Skill Check"] = "Auto Skill Check",
+    ["Auto Trap Skill Check"] = "Auto Skill Check da Trap",
+    ["Insta Vault"] = "Pulo Instantâneo",
+    ["Pistol Aimbot"] = "Aimbot de Pistola",
+    ["Auto Parry"] = "Auto Parry",
+    ["Parry Distance"] = "Distância do Parry",
+    ["Parry Circle"] = "Círculo do Parry",
+    ["Parry Face Check"] = "Checar Direção do Killer",
+    ["Parry Face Angle"] = "Ângulo do Parry",
+    ["Show Face Cone"] = "Mostrar Cone do Killer",
+    ["MOVEMENT & SURVIVAL"] = "MOVIMENTO & SOBREVIVÊNCIA",
+    ["No Window Blocked"] = "Passar Janela Bloqueada",
+    ["Fast Gesture"] = "Giro Rápido",
+    ["Invis Dive"] = "Invisível no Chão (Fly)",
+    ["Invis Flow"] = "Invisível com Clone",
+    ["Silent Anim Trigger"] = "Disparar Animação Silenciosa",
+    ["AIM LOCK"] = "MIRA TRAVADA",
+    ["Aim Head (Killer)"] = "Mirar Cabeça (Killer)",
+    ["Aim Killer"] = "Mirar no Killer",
+    ["Aim Survivor"] = "Mirar em Sobrevivente",
+    ["TWIST OF FATE V4"] = "TWIST OF FATE V4",
+    ["ToF Silent Aim"] = "ToF Mira Silenciosa",
+    ["ToF Prediction"] = "ToF Predição",
+    ["Anti Knock"] = "Anti Derrubada",
+    ["No Pickup Slow (Killer)"] = "Sem Lentidão ao Carregar (Killer)",
+    ["Fullbright"] = "Brilho Total",
+    ["No Fog"] = "Remover Neblina",
+    ["Camera FOV"] = "Campo de Visão (FOV)",
+    ["ESP Color"] = "Cor do ESP",
+    ["Show Health Bar"] = "Mostrar Barra de Vida",
+    ["Show Names"] = "Mostrar Nomes",
+    ["Show Distance"] = "Mostrar Distância",
+    ["WalkSpeed"] = "Velocidade",
+    ["JumpPower"] = "Força do Pulo",
+    ["Interface Color"] = "Cor da Interface",
+    ["Language"] = "Idioma",
+    ["Panel Keybind"] = "Tecla do Painel",
+    ["Search..."] = "Pesquisar...",
+    ["SERVER"] = "SERVIDOR",
+    ["Server Hop"] = "Trocar de Servidor",
+    ["Empty"] = "Vazio",
+    ["Random"] = "Aleatório",
+    ["Populated"] = "Com Gente",
+    ["Join"] = "Entrar",
+    ["Rejoin Current Server"] = "Reconectar ao Servidor Atual",
+    ["Copy Current Job ID"] = "Copiar Job ID Atual",
+    ["Performance HUD"] = "HUD de Desempenho",
+    ["Performance Mode"] = "Modo Performance",
+}
+local function ApplyHubLanguage(lang)
+    EvAHub.Language = lang
+    SaveVal("lang", lang)
+    local isPt = lang == "PT"
+    if not Window.Root then return end
+    for _, d in ipairs(Window.Root:GetDescendants()) do
+        if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+            local original = d:GetAttribute("EvAOrigEn")
+            if not original then
+                original = d.Text
+                d:SetAttribute("EvAOrigEn", original)
+            end
+            local translated = HubI18nEnToPt[original]
+            if isPt and translated then d.Text = translated else d.Text = original end
         end
     end
+end
+SettingsTab:AddDropdown("Language", {"English", "Português (BR)"}, "English", function(choice)
+    local target = choice == "Português (BR)" and "PT" or "EN"
+    ApplyHubLanguage(target)
+    EvAHub:Notify(target == "PT" and "Idioma" or "Language", target == "PT" and "Idioma alterado para Português (BR)" or "Language set to English", 2)
 end)
+local StatsGuiParent = (gethui and gethui()) or Players.LocalPlayer:WaitForChild("PlayerGui")
+local oldStatsGui = StatsGuiParent:FindFirstChild("ViolanceDistrictStatsHUD")
+if oldStatsGui then pcall(function() oldStatsGui:Destroy() end) end
+local StatsGui = Instance.new("ScreenGui")
+StatsGui.Name = "ViolanceDistrictStatsHUD"
+StatsGui.ResetOnSpawn = false
+StatsGui.IgnoreGuiInset = true
+StatsGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+StatsGui.Parent = StatsGuiParent
+local StatsPill = Instance.new("Frame")
+StatsPill.Name = "PerformanceHUD"
+StatsPill.Size = UDim2.fromOffset(304, 36)
+StatsPill.Position = UDim2.new(0.5, -152, 0, 14)
+StatsPill.BackgroundColor3 = Color3.fromRGB(22, 16, 38)
+StatsPill.BackgroundTransparency = 0.08
+StatsPill.Visible = LoadVal("toggle:Performance HUD", false) == true
+StatsPill.Active = true
+StatsPill.Parent = StatsGui
+local spCorner = Instance.new("UICorner"); spCorner.CornerRadius = UDim.new(1, 0); spCorner.Parent = StatsPill
+local spStroke = Instance.new("UIStroke"); spStroke.Color = Color3.fromRGB(168, 85, 247); spStroke.Transparency = 0.25; spStroke.Parent = StatsPill
+local function DragStats(handle, target)
+    local dragging, start, origin
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging, start, origin = true, input.Position, target.Position
+        end
+    end)
+    Track(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - start
+            target.Position = UDim2.new(origin.X.Scale, origin.X.Offset + delta.X, origin.Y.Scale, origin.Y.Offset + delta.Y)
+        end
+    end))
+    Track(UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    end))
+end
+DragStats(StatsPill, StatsPill)
+local function statLabel(text, x, width, color)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.fromOffset(width, 36); label.Position = UDim2.fromOffset(x, 0)
+    label.BackgroundTransparency = 1; label.Text = text; label.Font = Enum.Font.GothamBold
+    label.TextSize = 11.5; label.TextColor3 = color or Color3.fromRGB(246,246,250)
+    label.TextXAlignment = Enum.TextXAlignment.Center; label.Parent = StatsPill
+    return label
+end
+local spLogo = statLabel("EvA", 8, 28, Color3.fromRGB(168,85,247))
+local spFps = statLabel("FPS: 60", 40, 68)
+local spPing = statLabel("Ping: --", 118, 82)
+local spRegion = statLabel("SERVER", 212, 82, Color3.fromRGB(162,166,184))
+for _, x in ipairs({112,206}) do local divider=Instance.new("Frame"); divider.Size=UDim2.fromOffset(1,16); divider.Position=UDim2.fromOffset(x,10); divider.BackgroundColor3=Color3.new(1,1,1); divider.BackgroundTransparency=.82; divider.BorderSizePixel=0; divider.Parent=StatsPill end
+task.spawn(function()
+    local region
+    pcall(function()
+        local req = (syn and syn.request) or http_request or request or (fluxus and fluxus.request)
+        if req then
+            local response = req({Url="http://ip-api.com/json/?fields=countryCode,region", Method="GET"})
+            if response and response.Body then
+                local data = HttpService:JSONDecode(response.Body)
+                if data and data.countryCode then region = data.region and (data.countryCode.."-"..data.region) or data.countryCode end
+            end
+        end
+    end)
+    spRegion.Text = region or (tostring(#Players:GetPlayers()).."/"..tostring(Players.MaxPlayers))
+end)
+do
+    local frames, elapsed = 0, 0
+    Track(RunService.RenderStepped:Connect(function(dt)
+        if not StatsPill.Visible then return end
+        frames += 1; elapsed += dt
+        if elapsed >= 0.5 then
+            spFps.Text = "FPS: " .. tostring(math.floor(frames / elapsed + 0.5))
+            local ping = 0
+            pcall(function() ping = math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue() + 0.5) end)
+            spPing.Text = "Ping: " .. tostring(ping) .. "ms"
+            frames, elapsed = 0, 0
+        end
+    end))
+end
+SettingsTab:AddToggle("Performance HUD", LoadVal("toggle:Performance HUD", false) == true, function(on)
+    SaveVal("toggle:Performance HUD", on == true)
+    StatsPill.Visible = on == true
+end)
+
+-- Full performance backup/restore: parts, decals, effects, lighting and terrain.
+do
+    local perfBackup, perfLightBackup, perfTerrainBackup, perfConn = {}, nil, nil, nil
+    local function ApplyPerfToObj(obj)
+        if perfBackup[obj] then return end
+        if obj:IsA("BasePart") then
+            perfBackup[obj] = {kind="Part", Material=obj.Material, CastShadow=obj.CastShadow, Reflectance=obj.Reflectance}
+            pcall(function() obj.Material=Enum.Material.SmoothPlastic; obj.CastShadow=false; obj.Reflectance=0 end)
+        elseif obj:IsA("Decal") or obj:IsA("Texture") then
+            perfBackup[obj] = {kind="Decal", Transparency=obj.Transparency}; pcall(function() obj.Transparency=1 end)
+        elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+            perfBackup[obj] = {kind="Effect", Enabled=obj.Enabled}; pcall(function() obj.Enabled=false end)
+        end
+    end
+    local function SetPerformanceMode(enabled)
+        local Lighting = game:GetService("Lighting")
+        local Terrain = workspace:FindFirstChildOfClass("Terrain")
+        if enabled then
+            if not perfLightBackup then
+                perfLightBackup={GlobalShadows=Lighting.GlobalShadows, ShadowSoftness=Lighting.ShadowSoftness, effects={}}
+                for _, fx in ipairs(Lighting:GetChildren()) do if fx:IsA("PostEffect") then perfLightBackup.effects[fx]=fx.Enabled; pcall(function() fx.Enabled=false end) end end
+                pcall(function() Lighting.GlobalShadows=false; Lighting.ShadowSoftness=0 end)
+            end
+            if Terrain and not perfTerrainBackup then
+                perfTerrainBackup={WaterWaveSize=Terrain.WaterWaveSize,WaterWaveSpeed=Terrain.WaterWaveSpeed,WaterReflectance=Terrain.WaterReflectance,WaterTransparency=Terrain.WaterTransparency}
+                pcall(function() Terrain.WaterWaveSize=0; Terrain.WaterWaveSpeed=0; Terrain.WaterReflectance=0; Terrain.WaterTransparency=0 end)
+            end
+            task.spawn(function() for _, obj in ipairs(workspace:GetDescendants()) do ApplyPerfToObj(obj) end end)
+            if not perfConn then perfConn=Track(workspace.DescendantAdded:Connect(ApplyPerfToObj)) end
+        else
+            if perfConn then pcall(function() perfConn:Disconnect() end); perfConn=nil end
+            for obj,data in pairs(perfBackup) do if obj and obj.Parent then pcall(function()
+                if data.kind=="Part" then obj.Material=data.Material; obj.CastShadow=data.CastShadow; obj.Reflectance=data.Reflectance
+                elseif data.kind=="Decal" then obj.Transparency=data.Transparency
+                elseif data.kind=="Effect" then obj.Enabled=data.Enabled end
+            end) end end
+            table.clear(perfBackup)
+            if perfLightBackup then
+                pcall(function() Lighting.GlobalShadows=perfLightBackup.GlobalShadows; Lighting.ShadowSoftness=perfLightBackup.ShadowSoftness end)
+                for fx,wasOn in pairs(perfLightBackup.effects) do if fx and fx.Parent then pcall(function() fx.Enabled=wasOn end) end end
+                perfLightBackup=nil
+            end
+            if Terrain and perfTerrainBackup then pcall(function() Terrain.WaterWaveSize=perfTerrainBackup.WaterWaveSize; Terrain.WaterWaveSpeed=perfTerrainBackup.WaterWaveSpeed; Terrain.WaterReflectance=perfTerrainBackup.WaterReflectance; Terrain.WaterTransparency=perfTerrainBackup.WaterTransparency end); perfTerrainBackup=nil end
+        end
+    end
+    SettingsTab:AddToggle("Performance Mode", LoadVal("toggle:Performance Mode", false) == true, function(on) SaveVal("toggle:Performance Mode", on == true); SetPerformanceMode(on == true) end)
+    if LoadVal("toggle:Performance Mode", false) == true then SetPerformanceMode(true) end
+end
+
 SettingsTab:AddKeybind("Panel Keybind", Enum.KeyCode.RightShift, function(newKey) EvAHub:Notify("Keybind", "Toggle key set to " .. newKey.Name, 2) end)
 SettingsTab:AddSection("Server")
 SettingsTab:AddDropdownWithAction("Server Hop", {"Empty", "Random", "Populated"}, "Random", "Join", function(mode)
@@ -2106,4 +2373,5 @@ SettingsTab:AddButton("Rejoin Current Server", function() EvAHub:Notify("Server"
 SettingsTab:AddInputWithAction("Job ID...", "Join", function(jobId) local clean = string.gsub(tostring(jobId or ""), "^%s*(.-)%s*$", "%1"); if clean ~= "" then EvAHub:Notify("Server", "Joining Job ID...", 2.5); pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, clean, LocalPlayer) end) end end)
 SettingsTab:AddButton("Copy Current Job ID", function() local jid=tostring(game.JobId or ""); local fn=setclipboard or toclipboard; if fn and jid~="" then pcall(fn,jid); EvAHub:Notify("Server","Job ID copied to clipboard!",2.2) end end)
 
+if LoadVal("lang", "EN") == "PT" then task.defer(function() ApplyHubLanguage("PT") end) end
 EvAHub:Notify("Violance District", "Interface loaded successfully!", 3)
