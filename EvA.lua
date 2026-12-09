@@ -4898,8 +4898,8 @@ function Window:_build()
     local topbar = Util.New("Frame", { Name = "Topbar", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, TOP), Parent = root })
     self.Topbar = topbar
     local logo = Util.Icon(def.Icon or "sparkles", {
-        Size = UDim2.fromOffset(22, 22),
-        Position = UDim2.fromOffset(16, 14),
+        Size = UDim2.fromOffset(28, 28),
+        Position = UDim2.fromOffset(13, 11),
         Theme = { ImageColor3 = function() return Color3.new(1, 1, 1) end },
         Parent = topbar,
     })
@@ -7382,7 +7382,8 @@ function Util.Icon(icon, props)
         theme.TextColor3 = theme.TextColor3 or "Accent"
         props.Theme = theme
         props.Text = "EvA"
-        props.TextSize = props.TextSize or 9
+        local iconSize = props.Size and props.Size.X.Offset or 18
+        props.TextSize = props.TextSize or math.clamp(math.floor(iconSize * 0.62), 10, 18)
         props.Font = props.Font or Enum.Font.GothamBold
         props.TextXAlignment = Enum.TextXAlignment.Center
         props.TextYAlignment = Enum.TextYAlignment.Center
