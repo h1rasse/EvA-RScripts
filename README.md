@@ -38,3 +38,7 @@ Module:Toggle({
 ## Atribusi dan lisensi
 
 EvA menyertakan dan memodifikasi kode OasisUI yang dibuat oleh Mold53. Kode upstream digunakan berdasarkan MIT License. Teks lisensi asli disimpan di [`third-party/OASISUI-MIT.txt`](third-party/OASISUI-MIT.txt), sedangkan ringkasan perubahan ada di [`NOTICE.md`](NOTICE.md).
+
+## Logo EvA
+
+Repository ini menyertakan dua logo original dengan latar transparan. Rekomendasi untuk icon kecil adalah [`assets/eva-logo-spark-512.png`](assets/eva-logo-spark-512.png); alternatif monogram ada di [`assets/eva-logo-monogram-512.png`](assets/eva-logo-monogram-512.png). Upload salah satu file sebagai Roblox Image, lalu gunakan asset ID-nya pada `Dummy.lua` dengan format `rbxassetid://ASSET_ID`.
