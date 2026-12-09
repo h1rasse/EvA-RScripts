@@ -29,6 +29,17 @@ local function resolveParent()
 end
 local Parent = resolveParent()
 
+local function attachGui(gui)
+    local ok = pcall(function() gui.Parent = Parent end)
+    if ok and gui.Parent then return true end
+    local playerGui = LocalPlayer and LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if playerGui then
+        local fallbackOk = pcall(function() gui.Parent = playerGui end)
+        return fallbackOk and gui.Parent ~= nil
+    end
+    return false
+end
+
 local Themes = {
     Glass = {
         Bg = Color3.fromRGB(18, 23, 31), Surface = Color3.fromRGB(224, 235, 248), Surface2 = Color3.fromRGB(236, 244, 252), Border = Color3.fromRGB(255, 255, 255), Text = Color3.fromRGB(22, 31, 42), TextDim = Color3.fromRGB(81, 99, 118), Accent = Color3.fromRGB(61, 224, 208), BgTransparency = 0.38, SurfaceTransparency = 0.42, Corner = 22
@@ -179,11 +190,12 @@ function EvA:CreateWindow(options)
         Name = "EvA_" .. HttpService:GenerateGUID(false),
         ResetOnSpawn = false,
         ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-        IgnoreGuiInset = true
+        IgnoreGuiInset = true,
+        Enabled = true,
+        DisplayOrder = 999
     })
     ProtectGui(gui)
-    local parentOk = pcall(function() gui.Parent = Parent end)
-    if not parentOk then gui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+    if not attachGui(gui) then pcall(function() gui.Parent = LocalPlayer:WaitForChild("PlayerGui", 5) end) end
     window.Gui = gui
     local blurEffect
     -- BlurEffect mengaburkan seluruh layar game, bukan hanya area di belakang Window.
