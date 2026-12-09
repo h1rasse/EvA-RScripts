@@ -2,8 +2,8 @@ local EvA = loadstring(game:HttpGet("https://raw.githubusercontent.com/h1rasse/E
 
 local Window = EvA:CreateWindow({
     Title = "EvA UI Library",
-    Subtitle = "Purple edition",
-    Folder = "EvA",
+    Subtitle = "Best Client",
+    Folder = "EvA_DarkPurple",
     GuiName = "EvA",
     ToggleKey = Enum.KeyCode.RightShift,
     Theme = "Midnight",

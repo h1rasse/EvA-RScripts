@@ -11801,11 +11801,11 @@ return {
     Order = { "Sapphire", "Obsidian", "Midnight", "Ocean", "Emerald", "Amber", "Crimson", "Rose", "Paper" },
 
     Sapphire = palette({
-        Accent = rgb(164, 92, 255), AccentAlt = rgb(220, 170, 255),
-        Background = rgb(7, 5, 12), BackgroundAlt = rgb(34, 21, 58),
-        Surface = rgb(12, 9, 20), SurfaceHover = rgb(23, 16, 38),
-        Elevated = rgb(29, 20, 46), ElevatedHover = rgb(42, 29, 64),
-        Stroke = rgb(104, 78, 142), Divider = rgb(60, 43, 86),
+        Accent = rgb(154, 52, 255), AccentAlt = rgb(205, 120, 255),
+        Background = rgb(5, 3, 9), BackgroundAlt = rgb(30, 12, 48),
+        Surface = rgb(10, 6, 16), SurfaceHover = rgb(21, 11, 32),
+        Elevated = rgb(27, 13, 42), ElevatedHover = rgb(40, 20, 61),
+        Stroke = rgb(105, 55, 140), Divider = rgb(57, 29, 79),
     }),
 
     -- greyscale
@@ -11819,12 +11819,12 @@ return {
     }),
 
     Midnight = palette({
-        Accent = rgb(146, 112, 255), AccentAlt = rgb(206, 172, 255),
-        Background = rgb(8, 7, 14), BackgroundAlt = rgb(34, 26, 58),
-        Surface = rgb(14, 12, 24), SurfaceHover = rgb(22, 19, 36),
-        Elevated = rgb(27, 23, 44), ElevatedHover = rgb(37, 32, 58),
-        Stroke = rgb(96, 84, 140), Divider = rgb(55, 48, 84),
-        Text = rgb(236, 232, 248), TextDim = rgb(160, 152, 186), TextMuted = rgb(104, 97, 132),
+        Accent = rgb(154, 52, 255), AccentAlt = rgb(205, 120, 255),
+        Background = rgb(5, 3, 9), BackgroundAlt = rgb(30, 12, 48),
+        Surface = rgb(10, 6, 16), SurfaceHover = rgb(21, 11, 32),
+        Elevated = rgb(27, 13, 42), ElevatedHover = rgb(40, 20, 61),
+        Stroke = rgb(105, 55, 140), Divider = rgb(57, 29, 79),
+        Text = rgb(242, 235, 250), TextDim = rgb(177, 153, 194), TextMuted = rgb(116, 91, 134),
     }),
 
     Ocean = palette({
