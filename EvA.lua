@@ -223,7 +223,8 @@ function EvA:CreateWindow(options)
     local safeBottom = viewport.Y - 8
     local centerY = math.clamp((safeTop + safeBottom) / 2, safeTop + height / 2, safeBottom - height / 2)
 
-    local shadow = create("ImageLabel", {Name = "Shadow", Image = "rbxassetid://1316045217", ImageColor3 = window.Theme.Bg, ImageTransparency = 0.62, ScaleType = Enum.ScaleType.Slice, SliceCenter = Rect.new(10, 10, 118, 118), BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(viewport.X / 2, centerY + 5), Size = UDim2.fromOffset(width + 24, height + 24), ZIndex = 1}, gui)
+    local shadow = create("Frame", {Name = "Shadow", BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.86, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(viewport.X / 2, centerY + 5), Size = UDim2.fromOffset(width + 12, height + 12), ZIndex = 1}, gui)
+    corner(shadow, window.Theme.Corner or 8)
 
     local root = create("Frame", {
         Name = "Window",
@@ -238,9 +239,8 @@ function EvA:CreateWindow(options)
     }, gui)
     corner(root, window.Theme.Corner or 8)
     stroke(root, window.Theme.Border, 0.7)
-    local glassShine = create("Frame", {BackgroundTransparency = 0.9, BackgroundColor3 = Color3.fromRGB(255, 255, 255), BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ZIndex = 2}, root)
+    local glassShine = create("Frame", {BackgroundTransparency = 0.94, BackgroundColor3 = Color3.fromRGB(255, 255, 255), BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ZIndex = 2}, root)
     corner(glassShine, window.Theme.Corner or 8)
-    create("UIGradient", {Rotation = 35, Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(210, 225, 240)), Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.72), NumberSequenceKeypoint.new(1, 1)})}, glassShine)
     window.Root = root
 
     local top = create("Frame", {Name = "Topbar", Size = UDim2.new(1, 0, 0, 54), BackgroundColor3 = window.Theme.Surface, BackgroundTransparency = window.Theme.SurfaceTransparency or 0, BorderSizePixel = 0, ZIndex = 3}, root)
@@ -498,7 +498,7 @@ function EvA:CreateWindow(options)
         function tab:CreateSlider(config)
             config = config or {}; local min, max = config.Min or 0, config.Max or 100; local value = math.clamp(config.Default or min, min, max)
             local row, element = addRow(config, 64)
-            local valueLabel = create("TextLabel", {Text = tostring(value), Font = Enum.Font.Code, TextSize = 13, TextColor3 = window.Theme.Accent, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -54, 0, 9), Size = UDim2.fromOffset(40, 18)}, row)
+            local valueLabel = create("TextLabel", {Text = tostring(value), Font = Enum.Font.GothamMedium, TextSize = 13, TextColor3 = window.Theme.Accent, BackgroundTransparency = 1, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -54, 0, 9), Size = UDim2.fromOffset(40, 18)}, row)
             local bar = create("Frame", {BackgroundColor3 = window.Theme.Surface2, Position = UDim2.new(0, 14, 1, -19), Size = UDim2.new(1, -28, 0, 6)}, row); corner(bar, 3)
             local fill = create("Frame", {BackgroundColor3 = window.Theme.Accent, Size = UDim2.new((value - min) / (max - min), 0, 1, 0)}, bar); corner(fill, 3)
             local hit = create("TextButton", {Text = "", AutoButtonColor = false, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 24), Position = UDim2.new(0, 0, 0.5, 0)}, row)

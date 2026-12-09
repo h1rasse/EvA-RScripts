@@ -1,13 +1,33 @@
 local Lib = loadstring(game:HttpGet("https://raw.githubusercontent.com/h1rasse/EvA-LuaR.Lib/main/EvA.lua"))()
 
-local Window = Lib:CreateWindow({
+local windowOk, Window = pcall(function() return Lib:CreateWindow({
     Title = "EvA UI Library",
     Size = UDim2.fromOffset(620, 500),
     Mobile = true,
     Keybind = Enum.KeyCode.RightShift,
     ConfigName = "EvA_Dummy",
     ThemeName = "GlassDark"
-})
+}) end)
+
+if not windowOk or not Window then
+    warn("[EvA] CreateWindow gagal: " .. tostring(Window))
+    local playerGui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+    local errorGui = Instance.new("ScreenGui")
+    errorGui.Name = "EvA_Diagnostic"
+    errorGui.DisplayOrder = 9999
+    errorGui.ResetOnSpawn = false
+    errorGui.Parent = playerGui
+    local errorLabel = Instance.new("TextLabel")
+    errorLabel.Size = UDim2.fromOffset(330, 90)
+    errorLabel.Position = UDim2.fromScale(0.5, 0.5)
+    errorLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+    errorLabel.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+    errorLabel.TextColor3 = Color3.fromRGB(255, 120, 120)
+    errorLabel.TextWrapped = true
+    errorLabel.Text = "EvA CreateWindow error:\n" .. tostring(Window)
+    errorLabel.Parent = errorGui
+    return
+end
 
 local Main = Window:CreateTab({Name = "Main", Icon = "lucide:home"})
 local Controls = Main:CreateSection({Name = "Controls", Icon = "lucide:sliders-horizontal"})
