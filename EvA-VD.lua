@@ -1931,10 +1931,10 @@ end
 
 local function makeTab(title, icon)
     local tab = Window:Tab({ Title = title, Icon = icon or "sparkles" })
-    local current = tab:Section({ Title = title, Opened = true })
+    local current = tab:Module({ Title = title, Toggle = false, Opened = true })
     local obj = { Tab = tab, Module = current }
     function obj:AddSection(name)
-        self.Module = self.Tab:Section({ Title = name, Opened = true })
+        self.Module:Label({ Text = string.upper(name), Color = "TextMuted" })
     end
     function obj:AddToggle(label, default, callback)
         return self.Module:Toggle({ Title = label, Default = default == true, Flag = makeFlag("EvA_", label), Callback = callback })
