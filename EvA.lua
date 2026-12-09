@@ -4898,8 +4898,9 @@ function Window:_build()
     local topbar = Util.New("Frame", { Name = "Topbar", BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, TOP), Parent = root })
     self.Topbar = topbar
     local logo = Util.Icon(def.Icon or "sparkles", {
-        Size = UDim2.fromOffset(28, 28),
-        Position = UDim2.fromOffset(13, 11),
+        Size = UDim2.fromOffset(42, 42),
+        Position = UDim2.fromOffset(3, 4),
+        TextSize = 22,
         Theme = { ImageColor3 = function() return Color3.new(1, 1, 1) end },
         Parent = topbar,
     })
