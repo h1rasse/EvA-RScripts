@@ -51,6 +51,7 @@ local state = {
     showTraps = false,
     showExitProg = false,
     autoSkillCheck = false,
+    autoSkillCheckMode = "Great",
     autoTrapSkillCheck = false,
     instaVault = false,
     pistolAimbot = false,
@@ -1109,6 +1110,75 @@ local function angleDistance(a, b)
     return math.min(d, 360 - d)
 end
 
+-- Remote skill checks are the authoritative path used by Violance District.
+-- Keep this separate from the visual fallback so missing/renamed UI never breaks
+-- the script and so every RemoteEvent connection can be disconnected on unload.
+local skillRemoteConns = {}
+local skillRemoteGeneration = 0
+local remoteActiveUntil = 0
+local function isLocalKiller()
+    local char = LocalPlayer and LocalPlayer.Character
+    return char and isKillerPlayer and isKillerPlayer(LocalPlayer, char) or false
+end
+local function connectSkillRemote(remote, callback)
+    if not remote or not remote:IsA("RemoteEvent") then return end
+    local ok, conn = pcall(function() return remote.OnClientEvent:Connect(callback) end)
+    if ok and conn then table.insert(skillRemoteConns, conn) end
+end
+local function remoteDelay(character)
+    local speed = tonumber(character and character:GetAttribute("skillcheckspeed")) or 1
+    local window = math.max(1.3 * speed, 0.4)
+    return 0.54 + math.clamp(window * (0.26 + math.random() * 0.14), 0.12, 0.5)
+end
+local function remoteStillValid(character, attrName, requestId)
+    if state.destroyed or not state.autoSkillCheck or isLocalKiller() then return false end
+    if not character or character ~= LocalPlayer.Character or not character.Parent then return false end
+    local interactable = character:FindFirstChild("CheckInterractable")
+    if not interactable or interactable:GetAttribute(attrName) ~= true then return false end
+    return requestId == nil or interactable:GetAttribute(attrName == "isRepairing" and "RepairRequestId" or "HealRequestId") == requestId
+end
+local function setupRemoteSkillChecks()
+    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+    local generator = remotes and remotes:FindFirstChild("Generator")
+    local healing = remotes and remotes:FindFirstChild("Healing")
+    local genEvent = generator and generator:FindFirstChild("SkillCheckEvent")
+    local genResult = generator and generator:FindFirstChild("SkillCheckResultEvent")
+    local healEvent = healing and healing:FindFirstChild("SkillCheckEvent")
+    local healResult = healing and healing:FindFirstChild("SkillCheckResultEvent")
+
+    connectSkillRemote(genEvent, function(genModel, genPoint, token, character, requestId)
+        if not state.autoSkillCheck or state.autoSkillCheckMode ~= "Great" then return end
+        if not remoteStillValid(character, "isRepairing", requestId) then return end
+        skillRemoteGeneration += 1
+        local generation = skillRemoteGeneration
+        local delayWindow = remoteDelay(character)
+        remoteActiveUntil = tick() + delayWindow + 0.35
+        task.delay(delayWindow, function()
+            if generation ~= skillRemoteGeneration or not remoteStillValid(character, "isRepairing", requestId) then return end
+            if genResult and genResult:IsA("RemoteEvent") then
+                pcall(function() genResult:FireServer("success", 1, genModel, genPoint, token, character) end)
+            end
+            if generation == skillRemoteGeneration then remoteActiveUntil = 0 end
+        end)
+    end)
+    connectSkillRemote(healEvent, function(skillData, token, character, requestId)
+        if not state.autoSkillCheck or state.autoSkillCheckMode ~= "Great" then return end
+        if not remoteStillValid(character, "isHealing", requestId) then return end
+        skillRemoteGeneration += 1
+        local generation = skillRemoteGeneration
+        local delayWindow = remoteDelay(character)
+        remoteActiveUntil = tick() + delayWindow + 0.35
+        task.delay(delayWindow, function()
+            if generation ~= skillRemoteGeneration or not remoteStillValid(character, "isHealing", requestId) then return end
+            if healResult and healResult:IsA("RemoteEvent") then
+                pcall(function() healResult:FireServer("success", 1, skillData, token, character) end)
+            end
+            if generation == skillRemoteGeneration then remoteActiveUntil = 0 end
+        end)
+    end)
+end
+pcall(setupRemoteSkillChecks)
+
 local connSkill = RunService.RenderStepped:Connect(function()
     if state.destroyed or (not state.autoSkillCheck and not state.autoTrapSkillCheck) then
         resetSkillState()
@@ -1147,6 +1217,9 @@ local connSkill = RunService.RenderStepped:Connect(function()
     end
     if isTrapSkill and not state.autoTrapSkillCheck then return end
     if not isTrapSkill and not state.autoSkillCheck then return end
+    if not isTrapSkill and state.autoSkillCheckMode == "Great" and tick() < remoteActiveUntil then
+        return
+    end
 
     local lineRot = (tonumber(line.Rotation) or 0) % 360
     local targetRot = (tonumber(targetObj.Rotation) or 0) % 360
@@ -1155,7 +1228,17 @@ local connSkill = RunService.RenderStepped:Connect(function()
     -- The original game art places the needle about 109 degrees from the
     -- zone's Rotation. Use a wider detection band and crossing detection so a
     -- fast needle cannot skip the narrow 103..115 degree interval.
-    local hit = angleDistance(diff, 109) <= (isTrapSkill and 16 or 20)
+    local skillMode = tostring(state.autoSkillCheckMode or "Great")
+    local hit
+    if isTrapSkill then
+        hit = angleDistance(diff, 109) <= 16
+    elseif skillMode == "Good" then
+        hit = diff >= 121 and diff <= 147
+    elseif skillMode == "Legit" then
+        hit = diff >= 104.5 and diff <= 113
+    else
+        hit = angleDistance(diff, 109) <= 20
+    end
     if lastDiff ~= nil then
         local moved = angleDistance(diff, lastDiff)
         if moved < 180 and not hit and angleDistance(lastDiff, 109) > (isTrapSkill and 16 or 20) and moved >= 1 then
@@ -1927,6 +2010,10 @@ local function unload()
     pcall(function() connLoop:Disconnect() end)
     pcall(function() connSkill:Disconnect() end)
     pcall(function() connLeave:Disconnect() end)
+    skillRemoteGeneration += 1
+    remoteActiveUntil = 0
+    for _, c in ipairs(skillRemoteConns) do pcall(function() c:Disconnect() end) end
+    table.clear(skillRemoteConns)
     for _, c in ipairs(extraConns) do pcall(function() c:Disconnect() end) end
     table.clear(extraConns)
     pcall(function() parryRingFolder:Destroy() end)
@@ -2123,6 +2210,14 @@ VisualsTab:AddSlider("Camera FOV", 70, 120, initFov, function(v) DIST_API.state.
 local HelpersTab = makeTab("Helpers", "user")
 HelpersTab:AddSection("Player Helpers")
 HelpersTab:AddToggle("Auto Skill Check", SyncSavedToggle("Auto Skill Check", "autoSkillCheck", false), function(v) DIST_API.state.autoSkillCheck = v end)
+local savedSkillMode = tostring(LoadVal("dropdown:Auto Skill Check Mode", "Great"))
+if savedSkillMode ~= "Great" and savedSkillMode ~= "Good" and savedSkillMode ~= "Legit" then savedSkillMode = "Great" end
+DIST_API.state.autoSkillCheckMode = savedSkillMode
+HelpersTab:AddDropdown("Auto Skill Check Mode", {"Great", "Good", "Legit"}, savedSkillMode, function(v)
+    local mode = (v == "Good" or v == "Legit") and v or "Great"
+    DIST_API.state.autoSkillCheckMode = mode
+    SaveVal("dropdown:Auto Skill Check Mode", mode)
+end)
 HelpersTab:AddToggle("Auto Trap Skill Check", SyncSavedToggle("Auto Trap Skill Check", "autoTrapSkillCheck", false), function(v) DIST_API.state.autoTrapSkillCheck = v end)
 HelpersTab:AddToggle("Insta Vault", SyncSavedToggle("Insta Vault", "instaVault", false), function(v) DIST_API.state.instaVault = v end)
 HelpersTab:AddToggle("Anti Knock", SyncSavedToggle("Anti Knock", "antiKnock", false), function(v) DIST_API.state.antiKnock = v end)
@@ -2201,6 +2296,7 @@ local HubI18nEnToPt = {
     ["Hook Aura"] = "Aura dos Ganchos",
     ["Trap Aura"] = "Aura das Armadilhas",
     ["Auto Skill Check"] = "Auto Skill Check",
+    ["Auto Skill Check Mode"] = "Modo do Auto Skill Check",
     ["Auto Trap Skill Check"] = "Auto Skill Check da Trap",
     ["Insta Vault"] = "Pulo Instantâneo",
     ["Pistol Aimbot"] = "Aimbot de Pistola",
