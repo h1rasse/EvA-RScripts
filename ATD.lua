@@ -1,12 +1,16 @@
 -- Violence District | Minimal Standalone (Monochrome Edition)
--- Features: Auto Parry + Auto Skill Check (Great/Good/Legit) + Full EvA ESP
+-- Features: Auto Parry + Complete Auto Skill Check (vd.lua) + Full EvA ESP
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
-local VirtualInputManager = game:GetService("VirtualInputManager")
+local CollectionService = game:GetService("CollectionService")
+local okVIM, VirtualInputManager = pcall(function()
+    return game:GetService("VirtualInputManager")
+end)
+if not okVIM then VirtualInputManager = nil end
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -21,8 +25,10 @@ local Settings = {
     ParryRange = 18,
     ParryMode = "Auto", -- Auto / PC / Mobile
 
+    -- Complete Auto Skill Check (from vd.lua)
     AutoSkillCheck = false,
-    AutoSkillCheckMode = "Great", -- Great / Good / Legit
+    AutoSkillCheckMode = "Great", -- Great / Legit / Good
+    AutoBearTrapEscape = false,
 
     -- ESP Settings
     espEnabled = true,
@@ -68,7 +74,6 @@ local Theme = {
     Bg = Color3.fromRGB(11, 11, 13),
     Surface = Color3.fromRGB(17, 17, 21),
     Card = Color3.fromRGB(22, 22, 27),
-    CardHover = Color3.fromRGB(28, 28, 34),
     Border = Color3.fromRGB(40, 40, 48),
     White = Color3.fromRGB(248, 248, 250),
     Black = Color3.fromRGB(11, 11, 13),
@@ -205,10 +210,8 @@ pagesHolder.ClipsDescendants = true
 pagesHolder.Parent = main
 
 local tabs = {}
-local activeTab = nil
 
 local function selectTab(target)
-    activeTab = target
     for _, t in ipairs(tabs) do
         local isSelected = (t == target)
         t.page.Visible = isSelected
@@ -463,9 +466,10 @@ addToggle(combatTab, "Range Circle", "DrawCircle")
 addStepper(combatTab, "Parry Distance", "ParryRange", 6, 30, " st")
 addCycle(combatTab, "Parry Mode", "ParryMode", { "Auto", "PC", "Mobile" })
 
-addSection(combatTab, "Skill Check")
+addSection(combatTab, "Skill Check (vd.lua)")
 addToggle(combatTab, "Auto Skill Check", "AutoSkillCheck")
-addCycle(combatTab, "Skill Check Mode", "AutoSkillCheckMode", { "Great", "Good", "Legit" })
+addCycle(combatTab, "Skill Check Mode", "AutoSkillCheckMode", { "Great", "Legit", "Good" })
+addToggle(combatTab, "Auto Bear Trap Escape", "AutoBearTrapEscape")
 
 -- Tab 2: Player ESP
 addSection(playerEspTab, "Master Control")
@@ -539,8 +543,21 @@ do
 end
 
 -- =====================================================================
--- SHARED ROLE HELPERS
+-- SHARED HELPERS
 -- =====================================================================
+local cachedMobile, cachedMobileAt = nil, 0
+local function isMobilePlatform()
+    local now = os.clock()
+    if cachedMobile ~= nil and (now - cachedMobileAt) < 5 then
+        return cachedMobile
+    end
+    cachedMobileAt = now
+    local platform = LocalPlayer:GetAttribute("platform")
+    cachedMobile = (platform == "Mobile")
+        or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled)
+    return cachedMobile
+end
+
 local function isKillerPlayer(plr, char)
     if plr.Team then
         local tn = plr.Team.Name:lower()
@@ -565,239 +582,647 @@ local function isKillerPlayer(plr, char)
 end
 
 local function isLocalKiller()
-    local char = LocalPlayer.Character
-    return isKillerPlayer(LocalPlayer, char)
+    return isKillerPlayer(LocalPlayer, LocalPlayer.Character)
 end
 
 -- =====================================================================
--- AUTO SKILL CHECK (MODES: GREAT / GOOD / LEGIT)
+-- COMPLETE AUTO SKILL CHECK SYSTEM (PORTED DIRECTLY FROM vd.lua)
 -- =====================================================================
-local okKB, KeybindsConfig = pcall(function()
-    return require(ReplicatedStorage:WaitForChild("Modules"):WaitForChild("Survivors"):WaitForChild("KeybindsConfig"))
-end)
-if not okKB then KeybindsConfig = nil end
+local updateSkillCheck
+do
+    local skillState = {
+        hitting = false,
+        lastGoal = nil,
+        legitTargetDiff = nil,
+        lastTrapTry = 0,
+        cachedNestedGui = nil,
+        lastNestedScan = 0,
+        remoteActiveUntil = 0,
+        lastRemoteToken = nil,
+        kingScourgeActive = false,
+        kingScourgeEvent = nil,
+        kingScourgeUntil = 0,
+        lastGenModel = nil,
+        lastGenPoint = nil,
+        lastRepairAt = 0,
+        stuckAnchorSince = 0,
+        trapSavedClickHold = nil,
+    }
 
-local triggeredThisCheck = false
-local lastGoalRot = nil
-local lastLineRot = nil
-local lastDiff = nil
-local lastSkillGui = nil
-local skillRemoteGeneration = 0
-local remoteActiveUntil = 0
-
-local function findSkillObject(root, ...)
-    if not root then return nil end
-    local names = { ... }
-    for _, name in ipairs(names) do
-        local obj = root:FindFirstChild(name, true)
-        if obj then return obj end
+    local function isGenFinished(gen)
+        if not gen or not gen.Parent then
+            return true
+        end
+        if gen:GetAttribute("Finished") == true
+            or gen:GetAttribute("Completed") == true
+            or gen:GetAttribute("Repaired") == true then
+            return true
+        end
+        local prog = tonumber(gen:GetAttribute("RepairProgress")) or tonumber(gen:GetAttribute("Progress"))
+        if prog and prog >= 100 then
+            return true
+        end
+        if gen.Parent then
+            local parentProg = tonumber(gen.Parent:GetAttribute("RepairProgress")) or tonumber(gen.Parent:GetAttribute("Progress"))
+            if parentProg and parentProg >= 100 then
+                return true
+            end
+        end
+        for _, child in ipairs(gen:GetChildren()) do
+            local childProg = tonumber(child:GetAttribute("RepairProgress")) or tonumber(child:GetAttribute("Progress"))
+            if childProg and childProg >= 100 then
+                return true
+            end
+        end
+        return false
     end
-    return nil
-end
 
-local function skillObjectVisible(obj, root)
-    if not obj or not obj:IsA("GuiObject") then return false end
-    local cur = obj
-    while cur and cur ~= root do
-        if cur:IsA("GuiObject") and not cur.Visible then return false end
-        cur = cur.Parent
-    end
-    return true
-end
-
-local function normalizeSkillKey(raw)
-    if raw == nil then return "Space", Enum.KeyCode.Space end
-    local text = tostring(raw)
-    local name = text:match("Enum%.[^%.]+%.(.+)$") or text
-    name = name:gsub("^%s+", ""):gsub("%s+$", "")
-    if name == "MouseButton1" or name == "MouseButton2" then
-        return name, Enum.UserInputType[name]
-    end
-    local key = Enum.KeyCode[name]
-    if key then return name, key end
-    return "Space", Enum.KeyCode.Space
-end
-
-local function fireSkillCheckInput(actionBtn)
-    local rawKey = "Space"
-    if KeybindsConfig and typeof(KeybindsConfig.getRaw) == "function" then
-        local ok, value = pcall(KeybindsConfig.getRaw, "skillcheck")
-        if ok and value ~= nil then rawKey = value end
-    end
-    local keyName, inputCode = normalizeSkillKey(rawKey)
-
-    if actionBtn and actionBtn.Parent and actionBtn:IsA("GuiButton") then
-        pcall(function() actionBtn:Activate() end)
-        if typeof(firesignal) == "function" then
-            pcall(function() firesignal(actionBtn.MouseButton1Click) end)
-            pcall(function() firesignal(actionBtn.MouseButton1Down) end)
+    local function cancelSkillTweens(remoteEvent)
+        if not remoteEvent then return end
+        if type(getconnections) == "function" and debug and type(debug.getupvalues) == "function" then
+            pcall(function()
+                local function scanFunc(fn, depth)
+                    if not fn or (type(iscclosure) == "function" and iscclosure(fn)) then
+                        return
+                    end
+                    local ok, upvals = pcall(debug.getupvalues, fn)
+                    if not ok or type(upvals) ~= "table" then
+                        return
+                    end
+                    for _, val in pairs(upvals) do
+                        if typeof(val) == "Instance" and val:IsA("Tween") then
+                            pcall(function() val:Cancel() end)
+                        elseif depth > 0 and type(val) == "function" then
+                            scanFunc(val, depth - 1)
+                        end
+                    end
+                end
+                for _, conn in ipairs(getconnections(remoteEvent.OnClientEvent)) do
+                    scanFunc(conn.Function, 2)
+                end
+            end)
         end
     end
 
-    pcall(function()
-        if keyName == "MouseButton1" then
-            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-            task.delay(0.025, function() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1) end) end)
-        elseif keyName == "MouseButton2" then
-            VirtualInputManager:SendMouseButtonEvent(0, 0, 1, true, game, 1)
-            task.delay(0.025, function() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 1, false, game, 1) end) end)
+    local function pressSkillCheckInput(isTrap)
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local firedMobile = false
+
+        if pg and isMobilePlatform() then
+            local survMob = pg:FindFirstChild("Survivor-mob")
+            local controls = survMob and survMob:FindFirstChild("Controls")
+            local actionBtn = controls and controls:FindFirstChild("action")
+            if actionBtn and actionBtn.Visible then
+                if typeof(getconnections) == "function" then
+                    pcall(function()
+                        local conns = getconnections(actionBtn.MouseButton1Down)
+                        if type(conns) == "table" and #conns > 0 then
+                            if typeof(firesignal) == "function" then
+                                firesignal(actionBtn.MouseButton1Down, 0, 0)
+                                firedMobile = true
+                                task.delay(0.03, function()
+                                    pcall(firesignal, actionBtn.MouseButton1Up, 0, 0)
+                                end)
+                            else
+                                for _, conn in ipairs(conns) do
+                                    conn:Fire(0, 0)
+                                    firedMobile = true
+                                end
+                                task.delay(0.03, function()
+                                    pcall(function()
+                                        for _, conn in ipairs(getconnections(actionBtn.MouseButton1Up)) do
+                                            conn:Fire(0, 0)
+                                        end
+                                    end)
+                                end)
+                            end
+                        end
+                    end)
+                elseif typeof(firesignal) == "function" then
+                    pcall(function()
+                        firesignal(actionBtn.MouseButton1Down, 0, 0)
+                        firedMobile = true
+                        task.delay(0.03, function()
+                            pcall(firesignal, actionBtn.MouseButton1Up, 0, 0)
+                        end)
+                    end)
+                end
+            end
+        end
+
+        if firedMobile and not isTrap then
+            return
+        end
+
+        local kb = LocalPlayer:GetAttribute("kb_skillcheck")
+        if kb == "MouseButton1" and VirtualInputManager then
+            pcall(function()
+                VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+                task.delay(0.04, function()
+                    pcall(function()
+                        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+                    end)
+                end)
+            end)
         else
-            VirtualInputManager:SendKeyEvent(true, inputCode, false, game)
-            task.delay(0.025, function() pcall(function() VirtualInputManager:SendKeyEvent(false, inputCode, false, game) end) end)
-        end
-    end)
-end
-
-local function resetSkillState()
-    triggeredThisCheck = false
-    lastGoalRot = nil
-    lastLineRot = nil
-    lastDiff = nil
-    lastSkillGui = nil
-end
-
-local function angleDistance(a, b)
-    local d = math.abs((a - b) % 360)
-    return math.min(d, 360 - d)
-end
-
-local function remoteDelay(character)
-    local speed = tonumber(character and character:GetAttribute("skillcheckspeed")) or 1
-    local window = math.max(1.3 * speed, 0.4)
-    return 0.54 + math.clamp(window * (0.26 + math.random() * 0.14), 0.12, 0.5)
-end
-
-local function remoteStillValid(character, attrName, requestId)
-    if destroyed or not Settings.AutoSkillCheck or isLocalKiller() then return false end
-    if not character or character ~= LocalPlayer.Character or not character.Parent then return false end
-    local interactable = character:FindFirstChild("CheckInterractable")
-    if not interactable or interactable:GetAttribute(attrName) ~= true then return false end
-    return requestId == nil or interactable:GetAttribute(attrName == "isRepairing" and "RepairRequestId" or "HealRequestId") == requestId
-end
-
-local function setupRemoteSkillChecks()
-    local remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
-    if not remotes then return end
-    local generator = remotes:FindFirstChild("Generator")
-    local healing = remotes:FindFirstChild("Healing")
-    local genEvent = generator and generator:FindFirstChild("SkillCheckEvent")
-    local genResult = generator and generator:FindFirstChild("SkillCheckResultEvent")
-    local healEvent = healing and healing:FindFirstChild("SkillCheckEvent")
-    local healResult = healing and healing:FindFirstChild("SkillCheckResultEvent")
-
-    if genEvent and genEvent:IsA("RemoteEvent") then
-        track(genEvent.OnClientEvent:Connect(function(genModel, genPoint, token, character, requestId)
-            if not Settings.AutoSkillCheck or Settings.AutoSkillCheckMode ~= "Great" then return end
-            if not remoteStillValid(character, "isRepairing", requestId) then return end
-            skillRemoteGeneration += 1
-            local generation = skillRemoteGeneration
-            local delayWindow = remoteDelay(character)
-            remoteActiveUntil = tick() + delayWindow + 0.35
-            task.delay(delayWindow, function()
-                if generation ~= skillRemoteGeneration or not remoteStillValid(character, "isRepairing", requestId) then return end
-                if genResult and genResult:IsA("RemoteEvent") then
-                    pcall(function() genResult:FireServer("success", 1, genModel, genPoint, token, character) end)
-                end
-                if generation == skillRemoteGeneration then remoteActiveUntil = 0 end
-            end)
-        end))
-    end
-
-    if healEvent and healEvent:IsA("RemoteEvent") then
-        track(healEvent.OnClientEvent:Connect(function(skillData, token, character, requestId)
-            if not Settings.AutoSkillCheck or Settings.AutoSkillCheckMode ~= "Great" then return end
-            if not remoteStillValid(character, "isHealing", requestId) then return end
-            skillRemoteGeneration += 1
-            local generation = skillRemoteGeneration
-            local delayWindow = remoteDelay(character)
-            remoteActiveUntil = tick() + delayWindow + 0.35
-            task.delay(delayWindow, function()
-                if generation ~= skillRemoteGeneration or not remoteStillValid(character, "isHealing", requestId) then return end
-                if healResult and healResult:IsA("RemoteEvent") then
-                    pcall(function() healResult:FireServer("success", 1, skillData, token, character) end)
-                end
-                if generation == skillRemoteGeneration then remoteActiveUntil = 0 end
-            end)
-        end))
-    end
-end
-task.spawn(setupRemoteSkillChecks)
-
-track(RunService.RenderStepped:Connect(function()
-    if destroyed or not Settings.AutoSkillCheck then
-        resetSkillState()
-        return
-    end
-    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-    local scGui = pg and (pg:FindFirstChild("SkillCheckPromptGui", true) or pg:FindFirstChild("SkillCheck", true))
-    if not scGui or (scGui:IsA("LayerCollector") and not scGui.Enabled) then
-        resetSkillState()
-        return
-    end
-
-    local line = findSkillObject(scGui, "Line", "Needle", "Indicator")
-    local goal = findSkillObject(scGui, "Goal", "Success", "SuccessZone")
-    local actionBtn = findSkillObject(scGui, "Action", "Confirm", "Input")
-    if not line or not skillObjectVisible(line, scGui) then
-        resetSkillState()
-        return
-    end
-
-    if lastSkillGui ~= scGui then
-        resetSkillState()
-        lastSkillGui = scGui
-    end
-
-    if not goal or not skillObjectVisible(goal, scGui) then
-        resetSkillState()
-        lastSkillGui = scGui
-        return
-    end
-
-    if Settings.AutoSkillCheckMode == "Great" and tick() < remoteActiveUntil then
-        return
-    end
-
-    local lineRot = (tonumber(line.Rotation) or 0) % 360
-    local targetRot = (tonumber(goal.Rotation) or 0) % 360
-    local diff = (lineRot - targetRot) % 360
-
-    local skillMode = tostring(Settings.AutoSkillCheckMode or "Great")
-    local hit
-    if skillMode == "Good" then
-        hit = diff >= 121 and diff <= 147
-    elseif skillMode == "Legit" then
-        hit = diff >= 104.5 and diff <= 113
-    else
-        hit = angleDistance(diff, 109) <= 20
-    end
-
-    if lastDiff ~= nil and skillMode == "Great" then
-        local moved = angleDistance(diff, lastDiff)
-        if moved < 180 and not hit and angleDistance(lastDiff, 109) > 20 and moved >= 1 then
-            local crossed = (lastDiff < 109 and diff > 109) or (lastDiff > 109 and diff < 109)
-            if crossed then hit = true end
+            local keyCode = Enum.KeyCode.Space
+            if kb and Enum.KeyCode[kb] then
+                keyCode = Enum.KeyCode[kb]
+            end
+            if VirtualInputManager then
+                pcall(function()
+                    VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+                    task.delay(0.02, function()
+                        pcall(function()
+                            VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+                        end)
+                    end)
+                end)
+            elseif keypress and keyrelease then
+                pcall(function()
+                    keypress(keyCode.Value)
+                    task.delay(0.02, function()
+                        pcall(keyrelease, keyCode.Value)
+                    end)
+                end)
+            end
         end
     end
 
-    if lastGoalRot ~= nil and angleDistance(targetRot, lastGoalRot) > 2 then
-        triggeredThisCheck = false
-    end
-    if lastLineRot ~= nil and angleDistance(lineRot, lastLineRot) > 300 then
-        triggeredThisCheck = false
-    end
+    local function completeGreatSkillCheck(remoteEvent, isGen, callback)
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local checkFrame = nil
+        if pg then
+            local scGui = pg:FindFirstChild("SkillCheckPromptGui") or pg:FindFirstChild("SkillCheckPromptGui-con")
+            checkFrame = scGui and scGui:FindFirstChild("Check")
+        end
 
-    if hit and not triggeredThisCheck then
-        triggeredThisCheck = true
-        fireSkillCheckInput(actionBtn)
-        task.delay(0.22, function()
-            if not destroyed then triggeredThisCheck = false end
+        cancelSkillTweens(remoteEvent)
+
+        if checkFrame then
+            local line = checkFrame:FindFirstChild("Line")
+            local goal = checkFrame:FindFirstChild("Goal")
+            if line and goal then
+                line.Rotation = 109 + goal.Rotation
+            end
+        end
+
+        pressSkillCheckInput(false)
+
+        task.delay(0.14, function()
+            if destroyed then return end
+            if checkFrame and checkFrame.Parent and checkFrame.Visible then
+                cancelSkillTweens(remoteEvent)
+                checkFrame.Visible = false
+                local line = checkFrame:FindFirstChild("Line")
+                local goal = checkFrame:FindFirstChild("Goal")
+                if line then line.Rotation = 0 end
+                if goal then goal.Rotation = 0 end
+
+                pcall(function()
+                    local mobCheck = pg
+                        and pg:FindFirstChild("Survivor-mob")
+                        and pg["Survivor-mob"]:FindFirstChild("Controls")
+                        and pg["Survivor-mob"].Controls:FindFirstChild("action")
+                        and pg["Survivor-mob"].Controls.action:FindFirstChild("check")
+                    if mobCheck then
+                        mobCheck.Visible = false
+                    end
+                    local char = LocalPlayer.Character
+                    local soundFolder = char and char:FindFirstChild(isGen and "Skillcheck-gen" or "Skillcheck-player")
+                    local greatSound = soundFolder and soundFolder:FindFirstChild("Great")
+                    if greatSound and greatSound:IsA("Sound") then
+                        greatSound.TimePosition = 0
+                        greatSound:Play()
+                    end
+                end)
+
+                if callback then
+                    pcall(callback)
+                end
+            end
         end)
     end
 
-    lastGoalRot = targetRot
-    lastLineRot = lineRot
-    lastDiff = diff
+    -- Connect Remotes (Generator, Healing, King Scourge)
+    pcall(function()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        if not remotes then return end
+
+        -- Generator Skill Check Remote
+        local generator = remotes:FindFirstChild("Generator")
+        local genEvent = generator and generator:FindFirstChild("SkillCheckEvent")
+        local genResult = generator and generator:FindFirstChild("SkillCheckResultEvent")
+        if genEvent and genEvent:IsA("RemoteEvent") and genResult and genResult:IsA("RemoteEvent") then
+            track(genEvent.OnClientEvent:Connect(function(genModel, genPoint, token, targetChar, requestId)
+                if destroyed or not Settings.AutoSkillCheck or isLocalKiller() then
+                    return
+                end
+                local mode = Settings.AutoSkillCheckMode or "Great"
+                if mode == "Legit" or mode == "Good" then
+                    return
+                end
+                local char = LocalPlayer.Character
+                if not char or targetChar ~= char then
+                    return
+                end
+                local interactable = char:FindFirstChild("CheckInterractable")
+                if not interactable or not interactable:GetAttribute("isRepairing") then
+                    return
+                end
+                if requestId and interactable:GetAttribute("RepairRequestId") ~= requestId then
+                    return
+                end
+
+                skillState.lastRemoteToken = token
+                skillState.lastGenModel = genModel
+                skillState.lastGenPoint = genPoint
+
+                local speed = tonumber(char:GetAttribute("skillcheckspeed")) or 1
+                local window = math.max(1.3 * speed, 0.4)
+                local delaySec = 0.54 + math.clamp(window * (0.26 + math.random() * 0.14), 0.12, 0.5)
+                skillState.remoteActiveUntil = tick() + delaySec + 0.35
+
+                task.delay(delaySec, function()
+                    if destroyed or skillState.lastRemoteToken ~= token then return end
+                    if not Settings.AutoSkillCheck or isLocalKiller() then return end
+                    if LocalPlayer.Character ~= char or not char.Parent then return end
+                    local curInter = char:FindFirstChild("CheckInterractable")
+                    if not curInter or not curInter:GetAttribute("isRepairing") then return end
+                    if requestId and curInter:GetAttribute("RepairRequestId") ~= requestId then return end
+                    if isGenFinished(genModel) then
+                        skillState.remoteActiveUntil = 0
+                        return
+                    end
+
+                    completeGreatSkillCheck(genEvent, true, function()
+                        if not isGenFinished(genModel) then
+                            genResult:FireServer("success", 1, genModel, genPoint, token, char)
+                        end
+                    end)
+                    skillState.remoteActiveUntil = 0
+                end)
+            end))
+        end
+
+        -- Killer Perk: King Scourge
+        local killerPerks = remotes:FindFirstChild("KillerPerks")
+        local kingScourge = killerPerks and killerPerks:FindFirstChild("kingscourge")
+        local ksStart = kingScourge and kingScourge:FindFirstChild("KingScourgeStart")
+        local ksEnd = kingScourge and kingScourge:FindFirstChild("KingScourgeEnd")
+        if ksStart and ksStart:IsA("RemoteEvent") then
+            skillState.kingScourgeEvent = ksStart
+            track(ksStart.OnClientEvent:Connect(function(_, _, _, _, targetChar)
+                if targetChar == LocalPlayer.Character then
+                    skillState.kingScourgeActive = true
+                    skillState.kingScourgeUntil = tick() + 25
+                    skillState.hitting = false
+                    skillState.lastGoal = nil
+                end
+            end))
+        end
+        if ksEnd and ksEnd:IsA("RemoteEvent") then
+            track(ksEnd.OnClientEvent:Connect(function()
+                skillState.kingScourgeActive = false
+                skillState.hitting = false
+                skillState.lastGoal = nil
+            end))
+        end
+
+        -- Healing Skill Check Remote
+        local healing = remotes:FindFirstChild("Healing")
+        local healEvent = healing and healing:FindFirstChild("SkillCheckEvent")
+        local healResult = healing and healing:FindFirstChild("SkillCheckResultEvent")
+        if healEvent and healEvent:IsA("RemoteEvent") and healResult and healResult:IsA("RemoteEvent") then
+            track(healEvent.OnClientEvent:Connect(function(skillData, token, targetChar, requestId)
+                if destroyed or not Settings.AutoSkillCheck or isLocalKiller() then
+                    return
+                end
+                local mode = Settings.AutoSkillCheckMode or "Great"
+                if mode == "Legit" or mode == "Good" then
+                    return
+                end
+                local char = LocalPlayer.Character
+                if not char or targetChar ~= char then
+                    return
+                end
+                local interactable = char:FindFirstChild("CheckInterractable")
+                if not interactable or not interactable:GetAttribute("isHealing") then
+                    return
+                end
+                if requestId and interactable:GetAttribute("HealRequestId") ~= requestId then
+                    return
+                end
+
+                skillState.lastRemoteToken = token
+
+                local speed = tonumber(char:GetAttribute("skillcheckspeed")) or 1
+                local window = math.max(1.3 * speed, 0.4)
+                local delaySec = 0.54 + math.clamp(window * (0.26 + math.random() * 0.14), 0.12, 0.5)
+                skillState.remoteActiveUntil = tick() + delaySec + 0.35
+
+                task.delay(delaySec, function()
+                    if destroyed or skillState.lastRemoteToken ~= token then return end
+                    if not Settings.AutoSkillCheck or isLocalKiller() then return end
+                    if LocalPlayer.Character ~= char or not char.Parent then return end
+                    local curInter = char:FindFirstChild("CheckInterractable")
+                    if not curInter or not curInter:GetAttribute("isHealing") then return end
+                    if requestId and curInter:GetAttribute("HealRequestId") ~= requestId then return end
+
+                    completeGreatSkillCheck(healEvent, false, function()
+                        healResult:FireServer("success", 1, skillData, token, char)
+                    end)
+                    skillState.remoteActiveUntil = 0
+                end)
+            end))
+        end
+    end)
+
+    -- Main Loop (Anti-Stuck Repair + Bear Trap Escape + Visual Skill Check)
+    updateSkillCheck = function()
+        if destroyed or (not Settings.AutoSkillCheck and not Settings.AutoBearTrapEscape) or isLocalKiller() then
+            return
+        end
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        if not pg then return end
+        local char = LocalPlayer.Character
+
+        -- Anti-Stuck Repair Anchor Recovery
+        if Settings.AutoSkillCheck and char and char.Parent then
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            local interactable = char:FindFirstChild("CheckInterractable")
+            local isRepairing = interactable and interactable:GetAttribute("isRepairing") == true
+            local now = tick()
+            if isRepairing then
+                skillState.lastRepairAt = now
+            end
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            local doingAction = hrp ~= nil and CollectionService:HasTag(hrp, "doing action")
+            local looksStuck = (hrp ~= nil and hrp.Anchored) or (hum ~= nil and hum.WalkSpeed < 2) or doingAction
+
+            if hrp and looksStuck then
+                local genDone = skillState.lastGenModel ~= nil and isGenFinished(skillState.lastGenModel)
+                local recentRepair = (now - (skillState.lastRepairAt or 0)) < 8
+                local tryingToMove = (hum ~= nil and hum.MoveDirection.Magnitude > 0.1)
+                    or UserInputService:IsKeyDown(Enum.KeyCode.W)
+                    or UserInputService:IsKeyDown(Enum.KeyCode.A)
+                    or UserInputService:IsKeyDown(Enum.KeyCode.S)
+                    or UserInputService:IsKeyDown(Enum.KeyCode.D)
+                local holdingLMB = (not isMobilePlatform()) and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+
+                local shouldRecover = (skillState.lastGenModel ~= nil and (genDone or not isRepairing))
+                    or (recentRepair and not isRepairing)
+                    or (recentRepair and tryingToMove and (genDone or not holdingLMB))
+
+                if shouldRecover then
+                    local legitLocked = char:GetAttribute("IsHooked") == true
+                        or char:GetAttribute("IsCarried") == true
+                        or char:GetAttribute("Trapped") == true
+                        or char:GetAttribute("Knocked") == true
+                        or char:GetAttribute("Rooted") == true
+                        or char:GetAttribute("Immobile") == true
+                        or char:GetAttribute("IsStunned") == true
+                        or char:GetAttribute("AC_ServerAnchor") == true
+                        or (interactable and (
+                            interactable:GetAttribute("isHealing") == true
+                            or interactable:GetAttribute("isExiting") == true
+                            or interactable:GetAttribute("isVaulting") == true
+                            or interactable:GetAttribute("isDroppingPallet") == true
+                            or interactable:GetAttribute("isSliding") == true
+                            or interactable:GetAttribute("isUnhooking") == true
+                        ))
+                    if not legitLocked then
+                        local threshold = (genDone or not isRepairing) and 0.3 or 0.55
+                        if skillState.stuckAnchorSince == 0 then
+                            skillState.stuckAnchorSince = now
+                        elseif (now - skillState.stuckAnchorSince) >= threshold then
+                            skillState.stuckAnchorSince = 0
+                            pcall(function()
+                                if isRepairing and interactable then
+                                    local rem = ReplicatedStorage:FindFirstChild("Remotes")
+                                    local genRem = rem and rem:FindFirstChild("Generator")
+                                    local repairEv = genRem and genRem:FindFirstChild("RepairEvent")
+                                    if repairEv and skillState.lastGenPoint then
+                                        repairEv:FireServer(skillState.lastGenPoint, false, nil, interactable:GetAttribute("RepairRequestId"), char)
+                                    end
+                                    interactable:SetAttribute("isRepairing", false)
+                                end
+                                hrp.Anchored = false
+                                if CollectionService:HasTag(hrp, "doing action") then
+                                    CollectionService:RemoveTag(hrp, "doing action")
+                                end
+                                if hum then
+                                    hum.AutoRotate = true
+                                    if hum.WalkSpeed < 2 then
+                                        hum.WalkSpeed = 10
+                                    end
+                                end
+                            end)
+                            skillState.lastGenModel = nil
+                            skillState.lastGenPoint = nil
+                            skillState.lastRepairAt = 0
+                        end
+                    end
+                else
+                    skillState.stuckAnchorSince = 0
+                end
+            else
+                skillState.stuckAnchorSince = 0
+                if not isRepairing and skillState.lastGenModel ~= nil and (now - (skillState.lastRepairAt or 0)) >= 2 then
+                    skillState.lastGenModel = nil
+                    skillState.lastGenPoint = nil
+                end
+            end
+        end
+
+        -- Find SkillCheck GUI
+        local isTrapped = (char ~= nil and char:GetAttribute("Trapped") == true)
+        local scGui = pg:FindFirstChild("SkillCheckPromptGui") or pg:FindFirstChild("SkillCheckPromptGui-con")
+        if not scGui then
+            if skillState.cachedNestedGui and skillState.cachedNestedGui.Parent then
+                scGui = skillState.cachedNestedGui
+            else
+                local now = tick()
+                if (now - skillState.lastNestedScan) >= 1.8 then
+                    skillState.lastNestedScan = now
+                    local gMob = pg:FindFirstChild("Survivor-mob")
+                    local gPC = pg:FindFirstChild("Survivor")
+                    local gCon = pg:FindFirstChild("Survivor-con")
+                    scGui = (gMob and gMob:FindFirstChild("SkillCheck", true))
+                        or (gPC and gPC:FindFirstChild("SkillCheck", true))
+                        or (gCon and gCon:FindFirstChild("SkillCheck", true))
+                    skillState.cachedNestedGui = scGui
+                end
+            end
+        end
+
+        local checkFrame = scGui and (scGui:FindFirstChild("Check") or scGui:FindFirstChild("MainFrame") or scGui)
+        local checkVisible = (checkFrame ~= nil and checkFrame.Visible == true)
+
+        -- Restore clickhold after bear trap escape
+        if not isTrapped and skillState.trapSavedClickHold ~= nil then
+            local saved = skillState.trapSavedClickHold
+            skillState.trapSavedClickHold = nil
+            pcall(function()
+                LocalPlayer:SetAttribute("clickhold", saved)
+            end)
+        end
+
+        -- Auto Bear Trap Escape
+        if Settings.AutoBearTrapEscape and isTrapped and not checkVisible then
+            local now = tick()
+            if now - skillState.lastTrapTry >= 0.45 then
+                local alreadyFreeing = false
+                for _, barName in ipairs({ "ProgressBar", "TrapProgressBar" }) do
+                    local bar = pg:FindFirstChild(barName)
+                    if bar then
+                        local frame = bar:FindFirstChild("Frame", true)
+                        local lbl = frame and frame:FindFirstChildOfClass("TextLabel")
+                        if frame and frame.Visible and lbl and tostring(lbl.Text):upper():find("FREE") then
+                            alreadyFreeing = true
+                            break
+                        end
+                    end
+                end
+
+                local mobAction = pg:FindFirstChild("Survivor-mob")
+                    and pg["Survivor-mob"]:FindFirstChild("Controls")
+                    and pg["Survivor-mob"].Controls:FindFirstChild("action")
+                local pcPrompts = pg:FindFirstChild("pcprompts")
+                local pcTrapPrompt = pcPrompts and pcPrompts:FindFirstChild("beartrapfreeyourself", true)
+                local conPrompts = pg:FindFirstChild("consoleprompts")
+                local conTrapPrompt = conPrompts and conPrompts:FindFirstChild("beartrapfreeyourself", true)
+                local hasPrompt = (pcTrapPrompt ~= nil and pcTrapPrompt.Visible == true)
+                    or (conTrapPrompt ~= nil and conTrapPrompt.Visible == true)
+
+                if not alreadyFreeing then
+                    if mobAction and mobAction.Visible and typeof(firesignal) == "function" then
+                        skillState.lastTrapTry = now
+                        pcall(function() firesignal(mobAction.MouseButton1Down, 0, 0) end)
+                    elseif hasPrompt then
+                        skillState.lastTrapTry = now
+                        if LocalPlayer:GetAttribute("clickhold") ~= true then
+                            if skillState.trapSavedClickHold == nil then
+                                skillState.trapSavedClickHold = LocalPlayer:GetAttribute("clickhold") == true
+                            end
+                            pcall(function() LocalPlayer:SetAttribute("clickhold", true) end)
+                        end
+                        local kbInteract = LocalPlayer:GetAttribute("kb_interact") or "MouseButton1"
+                        if kbInteract == "MouseButton1" and VirtualInputManager then
+                            pcall(function()
+                                VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+                                task.delay(0.04, function()
+                                    pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1) end)
+                                end)
+                            end)
+                        elseif kbInteract == "MouseButton2" and VirtualInputManager then
+                            pcall(function()
+                                VirtualInputManager:SendMouseButtonEvent(0, 0, 1, true, game, 1)
+                                task.delay(0.04, function()
+                                    pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 1, false, game, 1) end)
+                                end)
+                            end)
+                        elseif Enum.KeyCode[kbInteract] and VirtualInputManager then
+                            local kc = Enum.KeyCode[kbInteract]
+                            pcall(function()
+                                VirtualInputManager:SendKeyEvent(true, kc, false, game)
+                                task.delay(0.04, function()
+                                    pcall(function() VirtualInputManager:SendKeyEvent(false, kc, false, game) end)
+                                end)
+                            end)
+                        end
+                    end
+                end
+            end
+        end
+
+        if not checkVisible then
+            skillState.hitting = false
+            skillState.lastGoal = nil
+            skillState.legitTargetDiff = nil
+            if skillState.kingScourgeActive then
+                local inter = char and char:FindFirstChild("CheckInterractable")
+                local rep = inter and inter:GetAttribute("isRepairing") == true
+                if (not rep) or (tick() > (skillState.kingScourgeUntil or 0)) then
+                    skillState.kingScourgeActive = false
+                end
+            end
+            return
+        end
+
+        local trapGoal = checkFrame:FindFirstChild("TrapGoal")
+        local trapPerfect = checkFrame:FindFirstChild("TrapPerfect")
+        local isTrapCheck = isTrapped
+            or (trapGoal ~= nil and trapGoal.Visible == true)
+            or (trapPerfect ~= nil and trapPerfect.Visible == true)
+
+        if not isTrapCheck and not Settings.AutoSkillCheck then
+            return
+        end
+        if not isTrapCheck and tick() < skillState.remoteActiveUntil then
+            return
+        end
+
+        local line = checkFrame:FindFirstChild("Line", true)
+        local target = (trapPerfect and trapPerfect.Visible and trapPerfect)
+            or (trapGoal and trapGoal.Visible and trapGoal)
+            or checkFrame:FindFirstChild("Goal", true)
+        if not line or not target then
+            return
+        end
+
+        local lineRot = line.Rotation
+        local targetRot = target.Rotation
+        if skillState.lastGoal and math.abs(targetRot - skillState.lastGoal) > 1 then
+            skillState.hitting = false
+            skillState.legitTargetDiff = nil
+        end
+
+        local diff = lineRot - targetRot
+        local mode = Settings.AutoSkillCheckMode or "Great"
+
+        -- Legit / Good modes (visual input only)
+        if not isTrapCheck and (mode == "Legit" or mode == "Good") then
+            if not skillState.legitTargetDiff then
+                if mode == "Good" then
+                    skillState.legitTargetDiff = 121 + math.random() * 26
+                elseif math.random() < 0.25 then
+                    skillState.legitTargetDiff = 104.5 + math.random() * 8.5
+                else
+                    skillState.legitTargetDiff = 121 + math.random() * 26
+                end
+            end
+            if not skillState.hitting and diff >= skillState.legitTargetDiff and diff <= 156 then
+                skillState.hitting = true
+                skillState.lastGoal = targetRot
+                skillState.legitTargetDiff = nil
+                pressSkillCheckInput(false)
+            end
+            return
+        end
+
+        -- Great / Trap mode
+        local inWindow = isTrapCheck
+            and (diff >= 99 and diff <= 115.5)
+            or (not isTrapCheck and diff >= 103.5 and diff <= 155)
+
+        if not skillState.hitting and inWindow then
+            skillState.hitting = true
+            skillState.lastGoal = targetRot
+            if skillState.kingScourgeActive and skillState.kingScourgeEvent then
+                cancelSkillTweens(skillState.kingScourgeEvent)
+            end
+            pcall(function()
+                line.Rotation = 109 + targetRot
+            end)
+            pressSkillCheckInput(isTrapCheck)
+        end
+    end
+end
+
+track(RunService.RenderStepped:Connect(function()
+    if destroyed then return end
+    pcall(updateSkillCheck)
 end))
 
 -- =====================================================================
@@ -842,11 +1267,7 @@ end
 
 local function getParryMode()
     if Settings.ParryMode ~= "Auto" then return Settings.ParryMode end
-    local platform = LocalPlayer:GetAttribute("platform")
-    if platform == "Mobile" or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled) then
-        return "Mobile"
-    end
-    return "PC"
+    return isMobilePlatform() and "Mobile" or "PC"
 end
 
 local function getParryTool(character)
@@ -1603,8 +2024,6 @@ track(Players.PlayerRemoving:Connect(clearPlayerVisuals))
 -- Clean Unload
 track(closeBtn.MouseButton1Click:Connect(function()
     destroyed = true
-    skillRemoteGeneration += 1
-    remoteActiveUntil = 0
     for _, connection in ipairs(Connections) do
         pcall(function() connection:Disconnect() end)
     end
