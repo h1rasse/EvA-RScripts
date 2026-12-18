@@ -1,10 +1,11 @@
--- Violence District | Minimal Standalone
--- Features: Auto Parry + Auto Skill Check, range circle, distance and platform mode.
+-- Violence District | Minimal Standalone (Upgraded UI)
+-- Features: Auto Parry + Auto Skill Check, range circle, distance, platform mode, & ESP.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -27,177 +28,554 @@ local Settings = {
     ObjectiveESP = false,
     GeneratorESP = false,
 }
+
+local Theme = {
+    Bg = Color3.fromRGB(16, 15, 24),
+    Header = Color3.fromRGB(24, 21, 36),
+    Surface = Color3.fromRGB(26, 24, 38),
+    SurfaceHover = Color3.fromRGB(34, 31, 49),
+    Stroke = Color3.fromRGB(133, 92, 255),
+    Border = Color3.fromRGB(54, 48, 78),
+    Accent = Color3.fromRGB(133, 92, 255),
+    AccentDark = Color3.fromRGB(98, 65, 200),
+    TextPrimary = Color3.fromRGB(240, 237, 250),
+    TextMuted = Color3.fromRGB(154, 146, 182),
+    ToggleOff = Color3.fromRGB(58, 54, 76),
+    Danger = Color3.fromRGB(215, 72, 92),
+    Success = Color3.fromRGB(78, 224, 145),
+}
+
 local Connections = {}
 local function track(connection)
     table.insert(Connections, connection)
     return connection
 end
 
+local function tween(obj, duration, props, style, dir)
+    local info = TweenInfo.new(
+        duration or 0.18,
+        style or Enum.EasingStyle.Quad,
+        dir or Enum.EasingDirection.Out
+    )
+    local t = TweenService:Create(obj, info, props)
+    t:Play()
+    return t
+end
+
+-- ==========================================
+-- UI CONSTRUCTION
+-- ==========================================
 local gui = Instance.new("ScreenGui")
 gui.Name = "VD_MiniPanel"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = PlayerGui
 
+-- Main Panel
 local main = Instance.new("Frame")
 main.Name = "Main"
-main.Size = UDim2.fromOffset(300, 390)
-main.Position = UDim2.new(0.5, -150, 0.5, -195)
-main.BackgroundColor3 = Color3.fromRGB(20, 19, 29)
+main.Size = UDim2.fromOffset(316, 405)
+main.Position = UDim2.new(0.5, -158, 0.5, -202)
+main.BackgroundColor3 = Theme.Bg
 main.BorderSizePixel = 0
+main.ClipsDescendants = true
 main.Parent = gui
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 13)
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 14)
 
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(133, 92, 255)
-stroke.Transparency = 0.22
-stroke.Thickness = 1.2
-stroke.Parent = main
+local mainScale = Instance.new("UIScale")
+mainScale.Scale = 1
+mainScale.Parent = main
 
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Theme.Stroke
+mainStroke.Transparency = 0.35
+mainStroke.Thickness = 1.2
+mainStroke.Parent = main
+
+-- Header
 local top = Instance.new("Frame")
-top.Size = UDim2.new(1, 0, 0, 43)
-top.BackgroundColor3 = Color3.fromRGB(35, 29, 51)
+top.Name = "Header"
+top.Size = UDim2.new(1, 0, 0, 48)
+top.BackgroundColor3 = Theme.Header
 top.BorderSizePixel = 0
 top.Parent = main
-Instance.new("UICorner", top).CornerRadius = UDim.new(0, 13)
 
+local topCorner = Instance.new("UICorner")
+topCorner.CornerRadius = UDim.new(0, 14)
+topCorner.Parent = top
+
+-- Square off bottom corners of header
+local topCover = Instance.new("Frame")
+topCover.Size = UDim2.new(1, 0, 0, 12)
+topCover.Position = UDim2.new(0, 0, 1, -12)
+topCover.BackgroundColor3 = Theme.Header
+topCover.BorderSizePixel = 0
+topCover.Parent = top
+
+local topDivider = Instance.new("Frame")
+topDivider.Size = UDim2.new(1, 0, 0, 1)
+topDivider.Position = UDim2.new(0, 0, 1, -1)
+topDivider.BackgroundColor3 = Theme.Border
+topDivider.BackgroundTransparency = 0.35
+topDivider.BorderSizePixel = 0
+topDivider.Parent = top
+
+-- Brand Badge in Header
+local badge = Instance.new("Frame")
+badge.Size = UDim2.fromOffset(28, 28)
+badge.Position = UDim2.new(0, 12, 0.5, -14)
+badge.BackgroundColor3 = Theme.Accent
+badge.BorderSizePixel = 0
+badge.Parent = top
+Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 8)
+
+local badgeGrad = Instance.new("UIGradient")
+badgeGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(165, 125, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(102, 62, 224)),
+})
+badgeGrad.Rotation = 45
+badgeGrad.Parent = badge
+
+local badgeText = Instance.new("TextLabel")
+badgeText.Size = UDim2.fromScale(1, 1)
+badgeText.BackgroundTransparency = 1
+badgeText.Font = Enum.Font.GothamBold
+badgeText.Text = "VD"
+badgeText.TextColor3 = Color3.new(1, 1, 1)
+badgeText.TextSize = 11
+badgeText.Parent = badge
+
+-- Title & Subtitle
 local title = Instance.new("TextLabel")
 title.BackgroundTransparency = 1
-title.Position = UDim2.fromOffset(14, 0)
-title.Size = UDim2.new(1, -55, 1, 0)
+title.Position = UDim2.fromOffset(48, 8)
+title.Size = UDim2.new(1, -128, 0, 17)
 title.Font = Enum.Font.GothamBold
-title.Text = "VD  /  MINI HUB"
-title.TextColor3 = Color3.fromRGB(238, 231, 255)
-title.TextSize = 14
+title.Text = "VD MINI HUB"
+title.TextColor3 = Theme.TextPrimary
+title.TextSize = 13
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.Parent = top
 
-local close = Instance.new("TextButton")
-close.Size = UDim2.fromOffset(30, 30)
-close.Position = UDim2.new(1, -37, 0, 6)
-close.BackgroundColor3 = Color3.fromRGB(75, 53, 103)
-close.Text = "×"
-close.TextColor3 = Color3.new(1, 1, 1)
-close.TextSize = 20
-close.Font = Enum.Font.GothamBold
-close.Parent = top
-Instance.new("UICorner", close).CornerRadius = UDim.new(0, 8)
+local subtitle = Instance.new("TextLabel")
+subtitle.BackgroundTransparency = 1
+subtitle.Position = UDim2.fromOffset(48, 25)
+subtitle.Size = UDim2.new(1, -128, 0, 14)
+subtitle.Font = Enum.Font.Gotham
+subtitle.Text = "Violence District"
+subtitle.TextColor3 = Theme.TextMuted
+subtitle.TextSize = 10
+subtitle.TextXAlignment = Enum.TextXAlignment.Left
+subtitle.Parent = top
 
-local body = Instance.new("ScrollingFrame")
-body.Name = "Settings"
-body.Position = UDim2.fromOffset(0, 47)
-body.Size = UDim2.new(1, 0, 1, -52)
-body.BackgroundTransparency = 1
-body.BorderSizePixel = 0
-body.ScrollBarThickness = 3
-body.ScrollBarImageColor3 = Color3.fromRGB(133, 92, 255)
-body.CanvasSize = UDim2.fromOffset(0, 0)
-body.AutomaticCanvasSize = Enum.AutomaticSize.Y
-body.Parent = main
+-- Header Buttons (Minimize & Close)
+local function makeHeaderBtn(text, xOffset, hoverColor)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.fromOffset(28, 28)
+    btn.Position = UDim2.new(1, xOffset, 0.5, -14)
+    btn.BackgroundColor3 = Theme.Surface
+    btn.AutoButtonColor = false
+    btn.Text = text
+    btn.TextColor3 = Theme.TextPrimary
+    btn.TextSize = 16
+    btn.Font = Enum.Font.GothamBold
+    btn.BorderSizePixel = 0
+    btn.Parent = top
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
 
-local bodyLayout = Instance.new("UIListLayout")
-bodyLayout.Padding = UDim.new(0, 7)
-bodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
-bodyLayout.Parent = body
+    local btnStroke = Instance.new("UIStroke")
+    btnStroke.Color = Theme.Border
+    btnStroke.Transparency = 0.5
+    btnStroke.Thickness = 1
+    btnStroke.Parent = btn
 
-local function makeSection(text)
+    track(btn.MouseEnter:Connect(function()
+        tween(btn, 0.14, { BackgroundColor3 = hoverColor })
+    end))
+    track(btn.MouseLeave:Connect(function()
+        tween(btn, 0.14, { BackgroundColor3 = Theme.Surface })
+    end))
+    return btn
+end
+
+local minimizeBtn = makeHeaderBtn("–", -72, Theme.SurfaceHover)
+local closeBtn = makeHeaderBtn("×", -38, Theme.Danger)
+
+-- Tab Bar
+local tabBar = Instance.new("Frame")
+tabBar.Name = "TabBar"
+tabBar.Size = UDim2.new(1, -24, 0, 34)
+tabBar.Position = UDim2.fromOffset(12, 56)
+tabBar.BackgroundColor3 = Theme.Header
+tabBar.BorderSizePixel = 0
+tabBar.Parent = main
+Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 10)
+
+local tabBarStroke = Instance.new("UIStroke")
+tabBarStroke.Color = Theme.Border
+tabBarStroke.Transparency = 0.5
+tabBarStroke.Thickness = 1
+tabBarStroke.Parent = tabBar
+
+local tabPadding = Instance.new("UIPadding")
+tabPadding.PaddingTop = UDim.new(0, 3)
+tabPadding.PaddingBottom = UDim.new(0, 3)
+tabPadding.PaddingLeft = UDim.new(0, 3)
+tabPadding.PaddingRight = UDim.new(0, 3)
+tabPadding.Parent = tabBar
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 4)
+tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
+tabLayout.Parent = tabBar
+
+-- Content Area
+local contentHolder = Instance.new("Frame")
+contentHolder.Name = "ContentHolder"
+contentHolder.Position = UDim2.fromOffset(0, 96)
+contentHolder.Size = UDim2.new(1, 0, 1, -126)
+contentHolder.BackgroundTransparency = 1
+contentHolder.Parent = main
+
+-- Footer Bar
+local footer = Instance.new("Frame")
+footer.Name = "Footer"
+footer.Size = UDim2.new(1, 0, 0, 28)
+footer.Position = UDim2.new(0, 0, 1, -28)
+footer.BackgroundColor3 = Theme.Header
+footer.BorderSizePixel = 0
+footer.Parent = main
+
+local footerDivider = Instance.new("Frame")
+footerDivider.Size = UDim2.new(1, 0, 0, 1)
+footerDivider.BackgroundColor3 = Theme.Border
+footerDivider.BackgroundTransparency = 0.45
+footerDivider.BorderSizePixel = 0
+footerDivider.Parent = footer
+
+local statusDot = Instance.new("Frame")
+statusDot.Size = UDim2.fromOffset(7, 7)
+statusDot.Position = UDim2.new(0, 14, 0.5, -3.5)
+statusDot.BackgroundColor3 = Theme.TextMuted
+statusDot.BorderSizePixel = 0
+statusDot.Parent = footer
+Instance.new("UICorner", statusDot).CornerRadius = UDim.new(1, 0)
+
+local footerLabel = Instance.new("TextLabel")
+footerLabel.BackgroundTransparency = 1
+footerLabel.Position = UDim2.fromOffset(27, 0)
+footerLabel.Size = UDim2.new(1, -40, 1, 0)
+footerLabel.Font = Enum.Font.GothamMedium
+footerLabel.Text = "Ready  •  [–] Minimize"
+footerLabel.TextColor3 = Theme.TextMuted
+footerLabel.TextSize = 10
+footerLabel.TextXAlignment = Enum.TextXAlignment.Left
+footerLabel.Parent = footer
+
+-- Minimized Floating Icon
+local miniIcon = Instance.new("TextButton")
+miniIcon.Name = "MiniIcon"
+miniIcon.Size = UDim2.fromOffset(50, 50)
+miniIcon.Position = UDim2.new(0, 20, 0.5, -25)
+miniIcon.BackgroundColor3 = Theme.Header
+miniIcon.AutoButtonColor = false
+miniIcon.Text = ""
+miniIcon.Visible = false
+miniIcon.BorderSizePixel = 0
+miniIcon.Parent = gui
+Instance.new("UICorner", miniIcon).CornerRadius = UDim.new(0, 15)
+
+local miniScale = Instance.new("UIScale")
+miniScale.Scale = 1
+miniScale.Parent = miniIcon
+
+local miniStroke = Instance.new("UIStroke")
+miniStroke.Color = Theme.Stroke
+miniStroke.Transparency = 0.15
+miniStroke.Thickness = 1.6
+miniStroke.Parent = miniIcon
+
+local miniGrad = Instance.new("UIGradient")
+miniGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(45, 34, 74)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 16, 28)),
+})
+miniGrad.Rotation = 135
+miniGrad.Parent = miniIcon
+
+local miniLabel = Instance.new("TextLabel")
+miniLabel.Size = UDim2.fromScale(1, 1)
+miniLabel.BackgroundTransparency = 1
+miniLabel.Font = Enum.Font.GothamBold
+miniLabel.Text = "VD"
+miniLabel.TextColor3 = Theme.TextPrimary
+miniLabel.TextSize = 15
+miniLabel.Parent = miniIcon
+
+local miniStatusDot = Instance.new("Frame")
+miniStatusDot.Size = UDim2.fromOffset(10, 10)
+miniStatusDot.Position = UDim2.new(1, -12, 0, 4)
+miniStatusDot.BackgroundColor3 = Theme.ToggleOff
+miniStatusDot.BorderSizePixel = 0
+miniStatusDot.Parent = miniIcon
+Instance.new("UICorner", miniStatusDot).CornerRadius = UDim.new(1, 0)
+
+local miniDotStroke = Instance.new("UIStroke")
+miniDotStroke.Color = Theme.Bg
+miniDotStroke.Thickness = 1.5
+miniDotStroke.Parent = miniStatusDot
+
+track(miniIcon.MouseEnter:Connect(function()
+    tween(miniScale, 0.15, { Scale = 1.07 })
+end))
+track(miniIcon.MouseLeave:Connect(function()
+    tween(miniScale, 0.15, { Scale = 1 })
+end))
+
+-- Status updater (footer + mini icon dot)
+local function updateStatus()
+    local activeCount = 0
+    local keys = { "AutoParry", "AutoSkillCheck", "KillerESP", "SurvivorESP", "ObjectiveESP", "GeneratorESP" }
+    for _, k in ipairs(keys) do
+        if Settings[k] then activeCount += 1 end
+    end
+    local hasActive = activeCount > 0
+    local dotColor = hasActive and Theme.Success or Theme.TextMuted
+    tween(statusDot, 0.18, { BackgroundColor3 = dotColor })
+    tween(miniStatusDot, 0.18, { BackgroundColor3 = hasActive and Theme.Success or Theme.ToggleOff })
+    footerLabel.Text = string.format("%d Active  •  Mode: %s  •  Range: %d st", activeCount, Settings.ParryMode, Settings.ParryRange)
+end
+
+-- Tabs System
+local tabs = {}
+local function createTab(name, order)
+    local btn = Instance.new("TextButton")
+    btn.Name = name .. "Tab"
+    btn.Size = UDim2.new(0.5, -2, 1, 0)
+    btn.BackgroundColor3 = Theme.Accent
+    btn.BackgroundTransparency = 1
+    btn.AutoButtonColor = false
+    btn.Font = Enum.Font.GothamBold
+    btn.Text = name
+    btn.TextColor3 = Theme.TextMuted
+    btn.TextSize = 11
+    btn.BorderSizePixel = 0
+    btn.LayoutOrder = order
+    btn.Parent = tabBar
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+
+    local page = Instance.new("ScrollingFrame")
+    page.Name = name .. "Page"
+    page.Size = UDim2.fromScale(1, 1)
+    page.BackgroundTransparency = 1
+    page.BorderSizePixel = 0
+    page.ScrollBarThickness = 3
+    page.ScrollBarImageColor3 = Theme.Accent
+    page.ScrollBarImageTransparency = 0.25
+    page.CanvasSize = UDim2.fromOffset(0, 0)
+    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.Visible = false
+    page.Parent = contentHolder
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingLeft = UDim.new(0, 12)
+    pad.PaddingRight = UDim.new(0, 12)
+    pad.PaddingTop = UDim.new(0, 4)
+    pad.PaddingBottom = UDim.new(0, 10)
+    pad.Parent = page
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 7)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = page
+
+    local tabObj = { name = name, button = btn, page = page }
+    table.insert(tabs, tabObj)
+
+    track(btn.MouseButton1Click:Connect(function()
+        for _, t in ipairs(tabs) do
+            local selected = (t == tabObj)
+            t.page.Visible = selected
+            tween(t.button, 0.16, {
+                BackgroundTransparency = selected and 0 or 1,
+                TextColor3 = selected and Color3.new(1, 1, 1) or Theme.TextMuted,
+            })
+        end
+    end))
+
+    return page, tabObj
+end
+
+local combatPage, combatTab = createTab("COMBAT", 1)
+local espPage = createTab("ESP", 2)
+
+-- Activate default tab
+combatTab.page.Visible = true
+combatTab.button.BackgroundTransparency = 0
+combatTab.button.TextColor3 = Color3.new(1, 1, 1)
+
+-- UI Component Builders
+local function makeSection(parent, text)
+    local holder = Instance.new("Frame")
+    holder.Name = "Section_" .. text
+    holder.Size = UDim2.new(1, 0, 0, 22)
+    holder.BackgroundTransparency = 1
+    holder.Parent = parent
+
     local label = Instance.new("TextLabel")
-    label.Name = "Section_" .. text
-    label.Size = UDim2.new(1, -24, 0, 22)
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.Position = UDim2.fromOffset(2, 2)
     label.BackgroundTransparency = 1
     label.Font = Enum.Font.GothamBold
     label.Text = text
-    label.TextColor3 = Color3.fromRGB(180, 154, 255)
-    label.TextSize = 11
+    label.TextColor3 = Color3.fromRGB(178, 152, 255)
+    label.TextSize = 10
     label.TextXAlignment = Enum.TextXAlignment.Left
-    label.Parent = body
-    return label
+    label.Parent = holder
+
+    return holder
 end
 
-local function makeRow(label, y)
+local function makeRow(parent, labelText)
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, -24, 0, 43)
-    row.Position = UDim2.fromOffset(0, 0)
-    row.BackgroundColor3 = Color3.fromRGB(31, 29, 42)
+    row.Size = UDim2.new(1, 0, 0, 42)
+    row.BackgroundColor3 = Theme.Surface
     row.BorderSizePixel = 0
-    row.Parent = body
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 9)
+    row.Parent = parent
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
+
+    local rowStroke = Instance.new("UIStroke")
+    rowStroke.Color = Theme.Border
+    rowStroke.Transparency = 0.6
+    rowStroke.Thickness = 1
+    rowStroke.Parent = row
 
     local name = Instance.new("TextLabel")
     name.BackgroundTransparency = 1
-    name.Position = UDim2.fromOffset(11, 0)
-    name.Size = UDim2.new(1, -105, 1, 0)
-    name.Font = Enum.Font.GothamSemibold
-    name.Text = label
-    name.TextColor3 = Color3.fromRGB(235, 231, 245)
-    name.TextSize = 11
+    name.Position = UDim2.fromOffset(12, 0)
+    name.Size = UDim2.new(1, -120, 1, 0)
+    name.Font = Enum.Font.GothamMedium
+    name.Text = labelText
+    name.TextColor3 = Theme.TextPrimary
+    name.TextSize = 12
     name.TextXAlignment = Enum.TextXAlignment.Left
     name.Parent = row
+
+    track(row.MouseEnter:Connect(function()
+        tween(row, 0.14, { BackgroundColor3 = Theme.SurfaceHover })
+    end))
+    track(row.MouseLeave:Connect(function()
+        tween(row, 0.14, { BackgroundColor3 = Theme.Surface })
+    end))
+
     return row
 end
 
-local function makeToggle(label, y, settingKey)
-    local row = makeRow(label, y)
-    local button = Instance.new("TextButton")
-    button.Size = UDim2.fromOffset(58, 25)
-    button.Position = UDim2.new(1, -69, 0.5, -12)
-    button.BorderSizePixel = 0
-    button.Font = Enum.Font.GothamBold
-    button.TextSize = 10
-    button.Parent = row
-    Instance.new("UICorner", button).CornerRadius = UDim.new(1, 0)
+local function makeToggle(parent, labelText, settingKey)
+    local row = makeRow(parent, labelText)
 
-    local function refresh()
+    local switchBtn = Instance.new("TextButton")
+    switchBtn.Size = UDim2.fromOffset(44, 22)
+    switchBtn.Position = UDim2.new(1, -56, 0.5, -11)
+    switchBtn.AutoButtonColor = false
+    switchBtn.Text = ""
+    switchBtn.BorderSizePixel = 0
+    switchBtn.Parent = row
+    Instance.new("UICorner", switchBtn).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.fromOffset(16, 16)
+    knob.Position = UDim2.new(0, 3, 0.5, -8)
+    knob.BackgroundColor3 = Color3.new(1, 1, 1)
+    knob.BorderSizePixel = 0
+    knob.Parent = switchBtn
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local function refresh(instant)
         local enabled = Settings[settingKey]
-        button.Text = enabled and "ON" or "OFF"
-        button.BackgroundColor3 = enabled and Color3.fromRGB(119, 82, 224) or Color3.fromRGB(63, 60, 72)
-        button.TextColor3 = Color3.new(1, 1, 1)
+        local targetBg = enabled and Theme.Accent or Theme.ToggleOff
+        local targetPos = enabled and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+        if instant then
+            switchBtn.BackgroundColor3 = targetBg
+            knob.Position = targetPos
+        else
+            tween(switchBtn, 0.18, { BackgroundColor3 = targetBg })
+            tween(knob, 0.18, { Position = targetPos }, Enum.EasingStyle.Quint)
+        end
+        updateStatus()
     end
-    track(button.MouseButton1Click:Connect(function()
+
+    -- Make entire row clickable via overlay button or switch click
+    track(switchBtn.MouseButton1Click:Connect(function()
         Settings[settingKey] = not Settings[settingKey]
-        refresh()
+        refresh(false)
     end))
-    refresh()
+
+    refresh(true)
 end
 
-makeToggle("Auto Parry", 53, "AutoParry")
-makeToggle("Auto Skill Check", 103, "AutoSkillCheck")
-makeToggle("Draw Range Circle", 153, "DrawCircle")
+-- ==========================================
+-- POPULATE COMBAT TAB
+-- ==========================================
+makeSection(combatPage, "AUTOMATION")
+makeToggle(combatPage, "Auto Parry", "AutoParry")
+makeToggle(combatPage, "Auto Skill Check", "AutoSkillCheck")
 
-local rangeRow = makeRow("Parry Distance", 203)
-local rangeValue = Instance.new("TextLabel")
-rangeValue.BackgroundTransparency = 1
-rangeValue.Size = UDim2.fromOffset(44, 24)
-rangeValue.Position = UDim2.new(1, -53, 0, 9)
-rangeValue.Font = Enum.Font.GothamBold
-rangeValue.TextColor3 = Color3.fromRGB(210, 190, 255)
-rangeValue.TextSize = 11
-rangeValue.Parent = rangeRow
+makeSection(combatPage, "PARRY SETTINGS")
+makeToggle(combatPage, "Draw Range Circle", "DrawCircle")
+
+-- Parry Distance Stepper
+local rangeRow = makeRow(combatPage, "Parry Distance")
+
+local stepperBox = Instance.new("Frame")
+stepperBox.Size = UDim2.fromOffset(108, 26)
+stepperBox.Position = UDim2.new(1, -120, 0.5, -13)
+stepperBox.BackgroundColor3 = Theme.Header
+stepperBox.BorderSizePixel = 0
+stepperBox.Parent = rangeRow
+Instance.new("UICorner", stepperBox).CornerRadius = UDim.new(0, 8)
+
+local stepperStroke = Instance.new("UIStroke")
+stepperStroke.Color = Theme.Border
+stepperStroke.Transparency = 0.5
+stepperStroke.Thickness = 1
+stepperStroke.Parent = stepperBox
 
 local minus = Instance.new("TextButton")
-minus.Size = UDim2.fromOffset(25, 25)
-minus.Position = UDim2.new(1, -105, 0.5, -12)
+minus.Size = UDim2.fromOffset(26, 26)
+minus.Position = UDim2.fromOffset(0, 0)
+minus.BackgroundTransparency = 1
 minus.Text = "−"
 minus.Font = Enum.Font.GothamBold
-minus.TextSize = 16
-minus.TextColor3 = Color3.new(1,1,1)
-minus.BackgroundColor3 = Color3.fromRGB(63, 60, 72)
-minus.Parent = rangeRow
-Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 7)
+minus.TextSize = 15
+minus.TextColor3 = Theme.TextPrimary
+minus.Parent = stepperBox
+
+local rangeValue = Instance.new("TextLabel")
+rangeValue.BackgroundTransparency = 1
+rangeValue.Size = UDim2.new(1, -52, 1, 0)
+rangeValue.Position = UDim2.fromOffset(26, 0)
+rangeValue.Font = Enum.Font.GothamBold
+rangeValue.TextColor3 = Color3.fromRGB(200, 178, 255)
+rangeValue.TextSize = 11
+rangeValue.Parent = stepperBox
 
 local plus = Instance.new("TextButton")
-plus.Size = UDim2.fromOffset(25, 25)
-plus.Position = UDim2.new(1, -77, 0.5, -12)
+plus.Size = UDim2.fromOffset(26, 26)
+plus.Position = UDim2.new(1, -26, 0, 0)
+plus.BackgroundTransparency = 1
 plus.Text = "+"
 plus.Font = Enum.Font.GothamBold
-plus.TextSize = 16
-plus.TextColor3 = Color3.new(1,1,1)
-plus.BackgroundColor3 = Color3.fromRGB(63, 60, 72)
-plus.Parent = rangeRow
-Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 7)
+plus.TextSize = 15
+plus.TextColor3 = Theme.TextPrimary
+plus.Parent = stepperBox
 
 local function refreshRange()
     rangeValue.Text = tostring(Settings.ParryRange) .. " st"
+    updateStatus()
 end
 track(minus.MouseButton1Click:Connect(function()
     Settings.ParryRange = math.max(6, Settings.ParryRange - 1)
@@ -209,21 +587,31 @@ track(plus.MouseButton1Click:Connect(function()
 end))
 refreshRange()
 
-local modeRow = makeRow("Parry Mode", 253)
+-- Parry Mode Selector
+local modeRow = makeRow(combatPage, "Parry Mode")
 local modeButton = Instance.new("TextButton")
-modeButton.Size = UDim2.fromOffset(92, 25)
-modeButton.Position = UDim2.new(1, -103, 0.5, -12)
-modeButton.BackgroundColor3 = Color3.fromRGB(119, 82, 224)
+modeButton.Size = UDim2.fromOffset(86, 26)
+modeButton.Position = UDim2.new(1, -98, 0.5, -13)
+modeButton.BackgroundColor3 = Theme.Accent
+modeButton.AutoButtonColor = false
 modeButton.TextColor3 = Color3.new(1, 1, 1)
 modeButton.Font = Enum.Font.GothamBold
-modeButton.TextSize = 10
+modeButton.TextSize = 11
 modeButton.BorderSizePixel = 0
 modeButton.Parent = modeRow
-Instance.new("UICorner", modeButton).CornerRadius = UDim.new(0, 7)
+Instance.new("UICorner", modeButton).CornerRadius = UDim.new(0, 8)
 
-local modes = {"Auto", "PC", "Mobile"}
+track(modeButton.MouseEnter:Connect(function()
+    tween(modeButton, 0.14, { BackgroundColor3 = Theme.AccentDark })
+end))
+track(modeButton.MouseLeave:Connect(function()
+    tween(modeButton, 0.14, { BackgroundColor3 = Theme.Accent })
+end))
+
+local modes = { "Auto", "PC", "Mobile" }
 local function refreshMode()
     modeButton.Text = Settings.ParryMode
+    updateStatus()
 end
 track(modeButton.MouseButton1Click:Connect(function()
     local index = table.find(modes, Settings.ParryMode) or 1
@@ -232,18 +620,70 @@ track(modeButton.MouseButton1Click:Connect(function()
 end))
 refreshMode()
 
-makeSection("ESP  /  PLAYERS")
-makeToggle("Killer ESP", 0, "KillerESP")
-makeToggle("Survivor ESP", 0, "SurvivorESP")
-makeToggle("Distance ESP", 0, "DistanceESP")
-makeToggle("Name ESP", 0, "NameESP")
-makeToggle("Health ESP", 0, "HealthESP")
+-- ==========================================
+-- POPULATE ESP TAB
+-- ==========================================
+makeSection(espPage, "PLAYERS")
+makeToggle(espPage, "Killer ESP", "KillerESP")
+makeToggle(espPage, "Survivor ESP", "SurvivorESP")
 
-makeSection("ESP  /  OBJECTIVES")
-makeToggle("Objective ESP", 0, "ObjectiveESP")
-makeToggle("Generator ESP", 0, "GeneratorESP")
+makeSection(espPage, "PLAYER DETAILS")
+makeToggle(espPage, "Name ESP", "NameESP")
+makeToggle(espPage, "Distance ESP", "DistanceESP")
+makeToggle(espPage, "Health ESP", "HealthESP")
 
--- Drag window
+makeSection(espPage, "OBJECTIVES")
+makeToggle(espPage, "Objective ESP", "ObjectiveESP")
+makeToggle(espPage, "Generator ESP", "GeneratorESP")
+
+-- ==========================================
+-- MINIMIZE / RESTORE & DRAGGING
+-- ==========================================
+local isMinimized = false
+local isAnimating = false
+
+local function setMinimized(state)
+    if isAnimating or isMinimized == state then return end
+    isAnimating = true
+    isMinimized = state
+
+    if state then
+        local t = tween(mainScale, 0.16, { Scale = 0.85 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+        t.Completed:Connect(function()
+            main.Visible = false
+            miniIcon.Visible = true
+            miniScale.Scale = 0.65
+            local pop = tween(miniScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            pop.Completed:Connect(function()
+                isAnimating = false
+            end)
+        end)
+    else
+        local t = tween(miniScale, 0.14, { Scale = 0.65 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        t.Completed:Connect(function()
+            miniIcon.Visible = false
+            main.Visible = true
+            mainScale.Scale = 0.88
+            local pop = tween(mainScale, 0.22, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            pop.Completed:Connect(function()
+                isAnimating = false
+            end)
+        end)
+    end
+end
+
+track(minimizeBtn.MouseButton1Click:Connect(function()
+    setMinimized(true)
+end))
+
+-- Keybind RightShift (PC shortcut to toggle minimize)
+track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not gameProcessed and input.KeyCode == Enum.KeyCode.RightShift then
+        setMinimized(not isMinimized)
+    end
+end))
+
+-- Drag Main Window
 do
     local dragging, dragStart, startPos
     track(top.InputBegan:Connect(function(input)
@@ -258,8 +698,10 @@ do
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
         or input.UserInputType == Enum.UserInputType.Touch) then
             local delta = input.Position - dragStart
-            main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
-                startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            main.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
         end
     end))
     track(UserInputService.InputEnded:Connect(function(input)
@@ -269,6 +711,46 @@ do
         end
     end))
 end
+
+-- Drag & Tap Minimized Icon (membedakan klik biasa vs geser)
+do
+    local dragging, moved, dragStart, startPos
+    track(miniIcon.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = false
+            dragStart = input.Position
+            startPos = miniIcon.Position
+        end
+    end))
+    track(UserInputService.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            if delta.Magnitude > 6 then
+                moved = true
+            end
+            miniIcon.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            if not moved then
+                setMinimized(false)
+            end
+        end
+    end))
+end
+
+-- ==========================================
+-- GAMEPLAY LOGIC (ORIGINAL FEATURES)
+-- ==========================================
 
 -- Auto Skill Check: uses the game's own Generator/Healing skill-check remotes.
 local function isKiller()
@@ -300,7 +782,7 @@ local function setupSkillCheck()
 
         track(startEvent.OnClientEvent:Connect(function(...)
             if not Settings.AutoSkillCheck or isKiller() then return end
-            local args = {...}
+            local args = { ... }
             local character = LocalPlayer.Character
             if not character then return end
 
@@ -346,7 +828,6 @@ local function setupSkillCheck()
 end
 
 task.spawn(setupSkillCheck)
-
 
 -- Range circle: a thin translucent cylinder that follows the local character.
 local circlePart
@@ -497,7 +978,6 @@ local function tryParry()
     if not bestTarget then return end
     lastParryAt = tick()
 
-    -- Face the attacking killer before triggering the game's parry controller.
     local direction = bestTarget.Position - root.Position
     direction = Vector3.new(direction.X, 0, direction.Z)
     if direction.Magnitude > 0.05 then
@@ -510,7 +990,6 @@ local function tryParry()
         return
     end
 
-    -- Fallback to the game's Parrying Dagger remote if the module API is unavailable.
     local remotes = ReplicatedStorage:FindFirstChild("Remotes")
     local items = remotes and remotes:FindFirstChild("Items")
     local daggerRemote = items and items:FindFirstChild("Parrying Dagger")
@@ -520,7 +999,7 @@ local function tryParry()
     end
 end
 
-track(game:GetService("RunService").Heartbeat:Connect(function()
+track(RunService.Heartbeat:Connect(function()
     updateCircle()
     if Settings.AutoParry then
         tryParry()
@@ -529,9 +1008,7 @@ track(game:GetService("RunService").Heartbeat:Connect(function()
     end
 end))
 
-
--- ESP: local-only visual overlays. Player role checks use team/attributes;
--- objective matching is name-based because the exact map object schema may vary.
+-- ESP: local-only visual overlays.
 local espFolder = Instance.new("Folder")
 espFolder.Name = "VD_ESP_Visuals"
 espFolder.Parent = gui
@@ -625,7 +1102,6 @@ local function getObjectAdornee(instance)
     if instance:IsA("Model") then
         return instance, instance.PrimaryPart or instance:FindFirstChildWhichIsA("BasePart", true)
     elseif instance:IsA("BasePart") then
-        -- Avoid tagging every nested part when its parent model is already the target.
         if instance.Parent and instance.Parent:IsA("Model")
             and isMatchingObject(instance.Parent, "Objective") then
             return nil, nil
@@ -700,7 +1176,7 @@ local function refreshObjectEsp()
                 label.Text = kind
                 label.Parent = billboard
 
-                objectEsp[instance] = {highlight = highlight, billboard = billboard}
+                objectEsp[instance] = { highlight = highlight, billboard = billboard }
             end
         end
     end
@@ -761,14 +1237,15 @@ local function updateEsp()
 end
 
 track(Players.PlayerRemoving:Connect(clearPlayerEsp))
-track(game:GetService("RunService").Heartbeat:Connect(function()
+track(RunService.Heartbeat:Connect(function()
     if tick() - lastEspUpdate < 0.35 then return end
     lastEspUpdate = tick()
     updateEsp()
     refreshObjectEsp()
 end))
 
-track(close.MouseButton1Click:Connect(function()
+-- Close & Full Cleanup
+track(closeBtn.MouseButton1Click:Connect(function()
     for _, connection in ipairs(Connections) do
         pcall(function() connection:Disconnect() end)
     end
