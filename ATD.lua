@@ -68,6 +68,59 @@ if not GuiParent then return end
 
 -- Shared Settings & Theme
 local Settings = {
+
+    -- ===== [AIMBOT] SETTINGS =====
+-- Gun Helpers
+gunAimbot = false,
+gunAimbotMode = "Hold",        -- Hold / Toggle
+gunAimbotKey = "E",            -- KeyCode name
+gunAimbotFOV = 120,
+gunAimbotSmooth = 0.25,
+gunAimbotPart = "Head",        -- Head / Torso
+gunAimbotTeamCheck = true,
+gunAimbotWallCheck = false,
+gunAimbotVisibleOnly = true,
+gunAimbotPrediction = 0.12,
+
+noRecoil = false,
+instantCharge = false,
+showTracer = false,
+tracerColor = Color3.fromRGB(255, 70, 90),
+tracerLifetime = 0.45,
+showHitmarker = false,
+hitmarkerColor = Color3.fromRGB(255, 255, 255),
+
+showFOVCircle = false,
+showCrosshair = false,
+crosshairSize = 6,
+crosshairGap = 4,
+crosshairColor = Color3.fromRGB(255, 255, 255),
+
+-- Ability Aimbot
+veilSpearAimbot = false,
+veilSpearSilent = false,
+veilSpearKey = "R",
+veilSpearFOV = 140,
+veilSpearSmooth = 0.2,
+veilSpearPrediction = 0.18,
+
+cureFlaskAimbot = false,
+cureFlaskKey = "T",
+cureFlaskFOV = 130,
+cureFlaskSmooth = 0.2,
+cureFlaskArc = 0.55,
+
+stalkerGrabAimbot = false,
+stalkerAutoStalk = false,
+stalkerGrabKey = "F",
+stalkerGrabFOV = 110,
+stalkerGrabSmooth = 0.22,
+
+butcherChainAimbot = false,
+butcherChainKey = "G",
+butcherChainFOV = 160,
+butcherChainSmooth = 0.25,
+butcherChainPrediction = 0.22,
     AutoParry = false,
     DrawCircle = true,
     ParryRange = 18,
@@ -335,31 +388,100 @@ do
     local minBtn = makeHeaderBtn("–", -66)
     local closeBtn = makeHeaderBtn("×", -36)
 
-    -- Tab Bar
+    -- Tab Bar (Horizontal Scrollable)
+    local TAB_WIDTH = 94
+    local TAB_GAP = 4
+    local TAB_PAD = 3
+    local TAB_VIEW_WIDTH = PANEL_WIDTH - 24
+
     local tabBar = Instance.new("Frame")
     tabBar.Name = "TabBar"
     tabBar.Position = UDim2.fromOffset(12, HEADER_HEIGHT + 8)
     tabBar.Size = UDim2.new(1, -24, 0, 32)
     tabBar.BackgroundColor3 = Theme.Surface
     tabBar.BorderSizePixel = 0
+    tabBar.ClipsDescendants = true
     tabBar.Parent = main
     Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
     addStroke(tabBar, Theme.Border, 1)
 
+    local tabScroll = Instance.new("ScrollingFrame")
+    tabScroll.Name = "TabScroll"
+    tabScroll.Size = UDim2.fromScale(1, 1)
+    tabScroll.BackgroundTransparency = 1
+    tabScroll.BorderSizePixel = 0
+    tabScroll.ClipsDescendants = true
+    tabScroll.ScrollingDirection = Enum.ScrollingDirection.X
+    tabScroll.ScrollBarThickness = 0
+    tabScroll.CanvasSize = UDim2.fromOffset(0, 0)
+    pcall(function() tabScroll.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable end)
+    tabScroll.Parent = tabBar
+
     local tabPadding = Instance.new("UIPadding")
-    tabPadding.PaddingLeft = UDim.new(0, 3)
-    tabPadding.PaddingRight = UDim.new(0, 3)
-    tabPadding.PaddingTop = UDim.new(0, 3)
-    tabPadding.PaddingBottom = UDim.new(0, 3)
-    tabPadding.Parent = tabBar
+    tabPadding.PaddingLeft = UDim.new(0, TAB_PAD)
+    tabPadding.PaddingRight = UDim.new(0, TAB_PAD)
+    tabPadding.PaddingTop = UDim.new(0, TAB_PAD)
+    tabPadding.PaddingBottom = UDim.new(0, TAB_PAD)
+    tabPadding.Parent = tabScroll
 
     local tabLayout = Instance.new("UIListLayout")
     tabLayout.FillDirection = Enum.FillDirection.Horizontal
-    tabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    tabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
     tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-    tabLayout.Padding = UDim.new(0, 4)
+    tabLayout.Padding = UDim.new(0, TAB_GAP)
     tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    tabLayout.Parent = tabBar
+    tabLayout.Parent = tabScroll
+
+    -- PC Mouse Drag & Wheel support for horizontal TabBar scrolling (Mobile uses native touch scroll)
+    local tabDragging = false
+    local tabDragMoved = false
+    local tabDragStartX = 0
+    local tabStartCanvasX = 0
+    local tabBarHover = false
+
+    local function beginTabDrag(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            tabDragging = true
+            tabDragMoved = false
+            tabDragStartX = input.Position.X
+            tabStartCanvasX = tabScroll.CanvasPosition.X
+        end
+    end
+
+    track(tabScroll.InputBegan:Connect(beginTabDrag))
+    track(tabBar.MouseEnter:Connect(function() tabBarHover = true end))
+    track(tabBar.MouseLeave:Connect(function() tabBarHover = false end))
+
+    track(UserInputService.InputChanged:Connect(function(input)
+        if tabDragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local scale = math.max(mainScale.Scale, 0.1)
+            local dx = (input.Position.X - tabDragStartX) / scale
+            if math.abs(dx) > 5 then
+                tabDragMoved = true
+            end
+            if tabDragMoved then
+                local maxX = math.max(0, tabScroll.CanvasSize.X.Offset - TAB_VIEW_WIDTH)
+                tabScroll.CanvasPosition = Vector2.new(math.clamp(tabStartCanvasX - dx, 0, maxX), 0)
+            end
+        elseif tabBarHover and input.UserInputType == Enum.UserInputType.MouseWheel then
+            local maxX = math.max(0, tabScroll.CanvasSize.X.Offset - TAB_VIEW_WIDTH)
+            local targetX = math.clamp(tabScroll.CanvasPosition.X - (input.Position.Z * 42), 0, maxX)
+            TweenService:Create(
+                tabScroll,
+                TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { CanvasPosition = Vector2.new(targetX, 0) }
+            ):Play()
+        end
+    end))
+
+    track(UserInputService.InputEnded:Connect(function(input)
+        if tabDragging and input.UserInputType == Enum.UserInputType.MouseButton1 then
+            tabDragging = false
+            task.defer(function()
+                tabDragMoved = false
+            end)
+        end
+    end))
 
     -- Pages Container
     local pagesHolder = Instance.new("Frame")
@@ -382,12 +504,36 @@ do
                 TextColor3 = isSelected and Theme.Black or Theme.TextMuted,
             }):Play()
         end
+
+        -- Auto-scroll selected tab into view horizontally
+        local tabLeft = TAB_PAD + (target.index - 1) * (TAB_WIDTH + TAB_GAP)
+        local tabRight = tabLeft + TAB_WIDTH
+        local curX = tabScroll.CanvasPosition.X
+        local maxX = math.max(0, tabScroll.CanvasSize.X.Offset - TAB_VIEW_WIDTH)
+        local newX = curX
+
+        if (tabLeft - TAB_PAD) < curX then
+            newX = math.max(0, tabLeft - TAB_PAD)
+        elseif (tabRight + TAB_PAD) > (curX + TAB_VIEW_WIDTH) then
+            newX = math.min(maxX, tabRight + TAB_PAD - TAB_VIEW_WIDTH)
+        end
+
+        if newX ~= curX then
+            TweenService:Create(
+                tabScroll,
+                TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { CanvasPosition = Vector2.new(newX, 0) }
+            ):Play()
+        end
     end
 
-    local function createTab(name, count)
+    local function createTab(name)
+        local idx = #tabs + 1
+
         local btn = Instance.new("TextButton")
         btn.Name = "Tab_" .. name
-        btn.Size = UDim2.new(1 / count, -3, 1, 0)
+        btn.LayoutOrder = idx
+        btn.Size = UDim2.new(0, TAB_WIDTH, 1, 0)
         btn.BackgroundColor3 = Theme.Surface
         btn.BackgroundTransparency = 1
         btn.BorderSizePixel = 0
@@ -396,8 +542,11 @@ do
         btn.TextColor3 = Theme.TextMuted
         btn.TextSize = 11.5
         btn.AutoButtonColor = false
-        btn.Parent = tabBar
+        btn.Parent = tabScroll
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+        local totalW = (TAB_PAD * 2) + (idx * TAB_WIDTH) + (math.max(0, idx - 1) * TAB_GAP)
+        tabScroll.CanvasSize = UDim2.fromOffset(totalW, 0)
 
         local scroll = Instance.new("ScrollingFrame")
         scroll.Name = "Page_" .. name
@@ -430,10 +579,12 @@ do
             scroll.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y + 14)
         end))
 
-        local tabObj = { name = name, button = btn, page = scroll, layout = layout }
+        local tabObj = { index = idx, name = name, button = btn, page = scroll, layout = layout }
         table.insert(tabs, tabObj)
 
+        track(btn.InputBegan:Connect(beginTabDrag))
         track(btn.MouseButton1Click:Connect(function()
+            if tabDragMoved then return end
             selectTab(tabObj)
         end))
 
@@ -614,10 +765,11 @@ do
         refresh()
     end
 
-    -- Build 3 Clean Tabs
-    local combatTab = createTab("Combat", 3)
-    local playerEspTab = createTab("Player ESP", 3)
-    local worldEspTab = createTab("World ESP", 3)
+    -- Build 4 Clean Tabs (Horizontal Scrollable)
+    local combatTab = createTab("Combat")
+    local playerEspTab = createTab("Player ESP")
+    local worldEspTab = createTab("World ESP")
+    local aimbotTab = createTab("Aimbot")
 
     -- Tab 1: Combat
     addSection(combatTab, "Auto Parry")
@@ -664,6 +816,59 @@ do
     addToggle(worldEspTab, "Hook Aura", "showHooks")
     addToggle(worldEspTab, "Zombie Aura", "showZombies")
     addToggle(worldEspTab, "Trap Aura", "showTraps")
+
+    -- Tab 4: Aimbot [AIMBOT]
+addSection(aimbotTab, "Gun Helpers")
+addToggle(aimbotTab, "Gun Aimbot", "gunAimbot")
+addCycle(aimbotTab, "Aimbot Mode", "gunAimbotMode", { "Hold", "Toggle" })
+addCycle(aimbotTab, "Aimbot Key", "gunAimbotKey", { "E", "Q", "R", "F", "G", "V", "C", "X" })
+addStepper(aimbotTab, "Aimbot FOV", "gunAimbotFOV", 40, 400, " px", 10)
+addStepper(aimbotTab, "Aimbot Smooth", "gunAimbotSmooth", 0.05, 1.0, "", 0.05)
+addCycle(aimbotTab, "Aim Part", "gunAimbotPart", { "Head", "Torso" })
+addToggle(aimbotTab, "Team Check", "gunAimbotTeamCheck")
+addToggle(aimbotTab, "Wall Check", "gunAimbotWallCheck")
+addStepper(aimbotTab, "Prediction", "gunAimbotPrediction", 0, 0.5, "s", 0.02)
+
+addSection(aimbotTab, "Gun Mods")
+addToggle(aimbotTab, "No Recoil", "noRecoil")
+addToggle(aimbotTab, "Instant Charge", "instantCharge")
+addToggle(aimbotTab, "Tracer", "showTracer")
+addToggle(aimbotTab, "Hitmarker", "showHitmarker")
+
+addSection(aimbotTab, "Visuals")
+addToggle(aimbotTab, "FOV Circle", "showFOVCircle")
+addToggle(aimbotTab, "Crosshair", "showCrosshair")
+addStepper(aimbotTab, "Crosshair Size", "crosshairSize", 2, 16, " px", 1)
+addStepper(aimbotTab, "Crosshair Gap", "crosshairGap", 0, 12, " px", 1)
+
+addSection(aimbotTab, "Veil Spear")
+addToggle(aimbotTab, "Spear Aimbot", "veilSpearAimbot")
+addToggle(aimbotTab, "Silent Aim", "veilSpearSilent")
+addCycle(aimbotTab, "Spear Key", "veilSpearKey", { "R", "E", "Q", "T", "G" })
+addStepper(aimbotTab, "Spear FOV", "veilSpearFOV", 60, 400, " px", 10)
+addStepper(aimbotTab, "Spear Smooth", "veilSpearSmooth", 0.05, 1.0, "", 0.05)
+addStepper(aimbotTab, "Spear Predict", "veilSpearPrediction", 0, 0.5, "s", 0.02)
+
+addSection(aimbotTab, "Cure Flask")
+addToggle(aimbotTab, "Flask Aimbot", "cureFlaskAimbot")
+addCycle(aimbotTab, "Flask Key", "cureFlaskKey", { "T", "E", "Q", "R", "G" })
+addStepper(aimbotTab, "Flask FOV", "cureFlaskFOV", 60, 400, " px", 10)
+addStepper(aimbotTab, "Flask Smooth", "cureFlaskSmooth", 0.05, 1.0, "", 0.05)
+addStepper(aimbotTab, "Flask Arc", "cureFlaskArc", 0.2, 1.0, "", 0.05)
+
+addSection(aimbotTab, "Stalker Grab")
+addToggle(aimbotTab, "Grab Aimbot", "stalkerGrabAimbot")
+addToggle(aimbotTab, "Auto Stalk", "stalkerAutoStalk")
+addCycle(aimbotTab, "Grab Key", "stalkerGrabKey", { "F", "E", "Q", "R", "T" })
+addStepper(aimbotTab, "Grab FOV", "stalkerGrabFOV", 60, 400, " px", 10)
+addStepper(aimbotTab, "Grab Smooth", "stalkerGrabSmooth", 0.05, 1.0, "", 0.05)
+
+addSection(aimbotTab, "Butcher Chain")
+addToggle(aimbotTab, "Chain Aimbot", "butcherChainAimbot")
+addCycle(aimbotTab, "Chain Key", "butcherChainKey", { "G", "E", "Q", "R", "F" })
+addStepper(aimbotTab, "Chain FOV", "butcherChainFOV", 60, 400, " px", 10)
+addStepper(aimbotTab, "Chain Smooth", "butcherChainSmooth", 0.05, 1.0, "", 0.05)
+addStepper(aimbotTab, "Chain Predict", "butcherChainPrediction", 0, 0.5,
 
     selectTab(combatTab)
 
@@ -2915,3 +3120,481 @@ track(RunService.RenderStepped:Connect(function()
     if App.updateSkillCheck then pcall(App.updateSkillCheck) end
     if App.updateSurvivorItemPositions then pcall(App.updateSurvivorItemPositions) end
 end))
+
+-- =====================================================================
+-- 7. [AIMBOT] SYSTEM — Gun Helpers + Ability Aimbot + Visuals
+-- =====================================================================
+pcall(function()
+    local Camera = workspace.CurrentCamera
+    local UIS = UserInputService
+
+    local AimState = {
+        toggled = false,
+        lastAbilityFire = {},
+    }
+
+    -- FOV Circle
+    local fovFrame = Instance.new("Frame")
+    fovFrame.Name = "EVA_FOVCircle"
+    fovFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+    fovFrame.Position = UDim2.fromScale(0.5, 0.5)
+    fovFrame.Size = UDim2.fromOffset(240, 240)
+    fovFrame.BackgroundTransparency = 1
+    fovFrame.BorderSizePixel = 0
+    fovFrame.ZIndex = 2
+    fovFrame.Visible = false
+    fovFrame.Parent = gui
+    Instance.new("UICorner", fovFrame).CornerRadius = UDim.new(1, 0)
+
+    local fovStroke = Instance.new("UIStroke")
+    fovStroke.Color = Theme.White
+    fovStroke.Thickness = 1.3
+    fovStroke.Transparency = 0.25
+    fovStroke.Parent = fovFrame
+
+    -- Crosshair
+    local crossFrame = Instance.new("Frame")
+    crossFrame.Name = "EVA_Crosshair"
+    crossFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+    crossFrame.Position = UDim2.fromScale(0.5, 0.5)
+    crossFrame.Size = UDim2.fromOffset(1, 1)
+    crossFrame.BackgroundTransparency = 1
+    crossFrame.ZIndex = 3
+    crossFrame.Visible = false
+    crossFrame.Parent = gui
+
+    local crossParts = {}
+    for i = 1, 4 do
+        local part = Instance.new("Frame")
+        part.BackgroundColor3 = Theme.White
+        part.BorderSizePixel = 0
+        part.AnchorPoint = Vector2.new(0.5, 0.5)
+        part.Parent = crossFrame
+        crossParts[i] = part
+    end
+
+    -- Tracer Layer
+    local tracerLayer = Instance.new("Frame")
+    tracerLayer.Name = "EVA_TracerLayer"
+    tracerLayer.Size = UDim2.fromScale(1, 1)
+    tracerLayer.BackgroundTransparency = 1
+    tracerLayer.ZIndex = 2
+    tracerLayer.Parent = gui
+
+    -- Hitmarker
+    local hitmarker = Instance.new("Frame")
+    hitmarker.Name = "EVA_Hitmarker"
+    hitmarker.AnchorPoint = Vector2.new(0.5, 0.5)
+    hitmarker.Position = UDim2.fromScale(0.5, 0.5)
+    hitmarker.Size = UDim2.fromOffset(22, 22)
+    hitmarker.BackgroundTransparency = 1
+    hitmarker.ZIndex = 4
+    hitmarker.Visible = false
+    hitmarker.Parent = gui
+
+    local hitLines = {}
+    for i = 1, 4 do
+        local line = Instance.new("Frame")
+        line.Size = UDim2.fromOffset(9, 2)
+        line.AnchorPoint = Vector2.new(0.5, 0.5)
+        line.Position = UDim2.fromScale(0.5, 0.5)
+        line.BackgroundColor3 = Theme.White
+        line.BackgroundTransparency = 1
+        line.BorderSizePixel = 0
+        line.Rotation = (i - 1) * 45 + 45
+        line.Parent = hitmarker
+        hitLines[i] = line
+    end
+
+    local function refreshVisuals()
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local vp = cam.ViewportSize
+
+        if Settings.showFOVCircle and Settings.gunAimbot then
+            fovFrame.Visible = true
+            local d = math.clamp(Settings.gunAimbotFOV * 2, 40, math.min(vp.X, vp.Y))
+            fovFrame.Size = UDim2.fromOffset(d, d)
+        else
+            fovFrame.Visible = false
+        end
+
+        if Settings.showCrosshair then
+            crossFrame.Visible = true
+            local c = Settings.crosshairColor or Color3.new(1,1,1)
+            local sz = Settings.crosshairSize or 6
+            local gap = Settings.crosshairGap or 4
+            local thick = 2
+            crossParts[1].Size = UDim2.fromOffset(thick, sz)
+            crossParts[1].Position = UDim2.new(0.5, 0, 0.5, -gap)
+            crossParts[1].AnchorPoint = Vector2.new(0.5, 1)
+            crossParts[1].BackgroundColor3 = c
+            crossParts[2].Size = UDim2.fromOffset(thick, sz)
+            crossParts[2].Position = UDim2.new(0.5, 0, 0.5, gap)
+            crossParts[2].AnchorPoint = Vector2.new(0.5, 0)
+            crossParts[2].BackgroundColor3 = c
+            crossParts[3].Size = UDim2.fromOffset(sz, thick)
+            crossParts[3].Position = UDim2.new(0.5, -gap, 0.5, 0)
+            crossParts[3].AnchorPoint = Vector2.new(1, 0.5)
+            crossParts[3].BackgroundColor3 = c
+            crossParts[4].Size = UDim2.fromOffset(sz, thick)
+            crossParts[4].Position = UDim2.new(0.5, gap, 0.5, 0)
+            crossParts[4].AnchorPoint = Vector2.new(0, 0.5)
+            crossParts[4].BackgroundColor3 = c
+        else
+            crossFrame.Visible = false
+        end
+    end
+
+    -- Target selection
+    local function isEnemy(plr, char)
+        if not plr or plr == LocalPlayer then return false end
+        if not char or not char:IsA("Model") then return false end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then return false end
+        if Settings.gunAimbotTeamCheck then
+            local localK = Helpers.isLocalKiller()
+            local enemyK = Helpers.isKillerPlayer(plr, char)
+            if localK and enemyK then return false end
+            if (not localK) and (not enemyK) then return false end
+        end
+        return true
+    end
+
+    local function hasLineOfSight(fromPos, targetPart)
+        if not Settings.gunAimbotWallCheck then return true end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local ignore = { LocalPlayer.Character }
+        if targetPart and targetPart.Parent then table.insert(ignore, targetPart.Parent) end
+        params.FilterDescendantsInstances = ignore
+        local res = workspace:Raycast(fromPos, targetPart.Position - fromPos, params)
+        return res == nil
+    end
+
+    local function getAimPart(char, mode)
+        if mode == "Torso" then
+            return char:FindFirstChild("UpperTorso")
+                or char:FindFirstChild("Torso")
+                or char:FindFirstChild("HumanoidRootPart")
+        end
+        return char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function findBestTarget(fovPx, partMode, requireLOS)
+        local cam = workspace.CurrentCamera
+        if not cam then return nil end
+        local vp = cam.ViewportSize
+        local center = Vector2.new(vp.X / 2, vp.Y / 2)
+        local best, bestDist = nil, fovPx
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+            local char = plr.Character
+            if isEnemy(plr, char) then
+                local part = getAimPart(char, partMode or "Head")
+                if part and part.Parent then
+                    local screen, onScreen = cam:WorldToViewportPoint(part.Position)
+                    if onScreen and screen.Z > 0.5 then
+                        local d = (Vector2.new(screen.X, screen.Y) - center).Magnitude
+                        if d <= bestDist then
+                            if (not requireLOS) or hasLineOfSight(cam.CFrame.Position, part) then
+                                bestDist = d
+                                best = { plr = plr, char = char, part = part }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local function predictPosition(part, seconds)
+        if not part then return nil end
+        local vel = part.AssemblyLinearVelocity
+        if not vel or vel.Magnitude < 0.5 then return part.Position end
+        return part.Position + vel * (seconds or 0.12)
+    end
+
+    local function aimAt(worldPos, smooth)
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local camPos = cam.CFrame.Position
+        local dir = worldPos - camPos
+        if dir.Magnitude < 0.05 then return end
+        local targetCF = CFrame.lookAt(camPos, camPos + dir)
+        cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp(smooth or 0.25, 0.01, 1))
+    end
+
+    -- Tracer
+    local function spawnTracer(fromWorld, toWorld)
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local fromScreen, fromOn = cam:WorldToViewportPoint(fromWorld)
+        local toScreen, toOn = cam:WorldToViewportPoint(toWorld)
+        if not (fromOn and toOn) then return end
+        local delta = Vector2.new(toScreen.X - fromScreen.X, toScreen.Y - fromScreen.Y)
+        local length = delta.Magnitude
+        if length < 2 then return end
+        local angle = math.deg(math.atan2(delta.Y, delta.X))
+
+        local line = Instance.new("Frame")
+        line.Size = UDim2.fromOffset(length, 1.5)
+        line.Position = UDim2.fromOffset(fromScreen.X, fromScreen.Y)
+        line.AnchorPoint = Vector2.new(0, 0.5)
+        line.Rotation = angle
+        line.BackgroundColor3 = Settings.tracerColor
+        line.BorderSizePixel = 0
+        line.ZIndex = 2
+        line.Parent = tracerLayer
+
+        local life = Settings.tracerLifetime or 0.45
+        local startT = tick()
+        local conn
+        conn = RunService.RenderStepped:Connect(function()
+            local elapsed = tick() - startT
+            if elapsed >= life or App.destroyed then
+                if conn then conn:Disconnect() end
+                if line then line:Destroy() end
+                return
+            end
+            local alpha = 1 - (elapsed / life)
+            line.BackgroundTransparency = alpha * 0.85
+            line.Size = UDim2.fromOffset(length * math.clamp(alpha, 0, 1), 1.5)
+        end)
+        table.insert(App.connections, conn)
+    end
+
+    -- Hitmarker
+    local function flashHitmarker()
+        if App.destroyed then return end
+        hitmarker.Visible = true
+        local c = Settings.hitmarkerColor or Color3.new(1,1,1)
+        for _, line in ipairs(hitLines) do
+            line.BackgroundColor3 = c
+            line.BackgroundTransparency = 0
+        end
+        task.delay(0.18, function()
+            if App.destroyed then return end
+            for _, line in ipairs(hitLines) do line.BackgroundTransparency = 1 end
+            task.delay(0.05, function()
+                if App.destroyed then return end
+                hitmarker.Visible = false
+            end)
+        end)
+    end
+
+    -- Hook damage/hit remotes
+    pcall(function()
+        local rem = ReplicatedStorage:FindFirstChild("Remotes")
+        if not rem then return end
+        local function hook(parent)
+            if not parent then return end
+            for _, ev in ipairs(parent:GetChildren()) do
+                if ev:IsA("RemoteEvent") then
+                    local ln = ev.Name:lower()
+                    if ln:find("hit") or ln:find("damage") or ln:find("attack") or ln:find("shot") then
+                        track(ev.OnClientEvent:Connect(function()
+                            if Settings.showHitmarker then
+                                flashHitmarker()
+                            end
+                        end))
+                    end
+                end
+            end
+        end
+        hook(rem)
+        hook(rem:FindFirstChild("Items"))
+    end)
+
+    -- Instant Charge
+    local chargeAcc = 0
+    track(RunService.Heartbeat:Connect(function(dt)
+        if App.destroyed or not Settings.instantCharge then return end
+        chargeAcc = chargeAcc + dt
+        if chargeAcc < 0.05 then return end
+        chargeAcc = 0
+        local char = LocalPlayer.Character
+        if not char then return end
+        pcall(function()
+            char:SetAttribute("Charged", true)
+            local itemName = char:GetAttribute("EquippedItem")
+            if itemName then
+                local tool = char:FindFirstChild(itemName)
+                if tool then
+                    tool:SetAttribute("Charged", true)
+                    tool:SetAttribute("ChargeTime", 0)
+                    tool:SetAttribute("Charge", 1)
+                    for _, v in ipairs(tool:GetDescendants()) do
+                        if v:IsA("NumberValue") and v.Name:lower():find("charge") then
+                            v.Value = 1
+                        end
+                    end
+                end
+            end
+        end)
+    end))
+
+    -- Toggle key handling
+    track(UIS.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if Settings.gunAimbotMode == "Toggle" then
+            local key = Enum.KeyCode[Settings.gunAimbotKey] or Enum.KeyCode.E
+            if input.KeyCode == key then
+                AimState.toggled = not AimState.toggled
+            end
+        end
+    end))
+
+    local function isAimKeyDown()
+        if Settings.gunAimbotMode == "Toggle" then return AimState.toggled end
+        local key = Enum.KeyCode[Settings.gunAimbotKey] or Enum.KeyCode.E
+        return UIS:IsKeyDown(key) or UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    end
+
+    -- Ability remote helper
+    local function fireAbilityRemote(folderNames, eventNames, args)
+        local rem = ReplicatedStorage:FindFirstChild("Remotes")
+        if not rem then return false end
+        for _, folderName in ipairs(folderNames) do
+            local folder = rem:FindFirstChild(folderName)
+            if folder then
+                for _, evName in ipairs(eventNames) do
+                    local ev = folder:FindFirstChild(evName)
+                    if ev and ev:IsA("RemoteEvent") then
+                        pcall(function() ev:FireServer(table.unpack(args or {})) end)
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local function canFireAbility(keyName, cooldown)
+        local now = tick()
+        local last = AimState.lastAbilityFire[keyName] or 0
+        if now - last < (cooldown or 0.5) then return false end
+        AimState.lastAbilityFire[keyName] = now
+        return true
+    end
+
+    local function doVeilSpear(target)
+        if not target or not target.part then return end
+        if not canFireAbility("veil", 0.35) then return end
+        local pred = predictPosition(target.part, Settings.veilSpearPrediction or 0.18)
+        if not Settings.veilSpearSilent then
+            aimAt(pred, Settings.veilSpearSmooth or 0.2)
+            task.wait(0.03)
+        end
+        fireAbilityRemote({ "Killers", "Abilities", "Veil" }, { "Spearthrow", "Spear", "ThrowSpear", "visualize" }, { pred, target.part.Position })
+    end
+
+    local function doCureFlask(target)
+        if not target or not target.part then return end
+        if not canFireAbility("cure", 0.6) then return end
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        local from = hrp.Position + Vector3.new(0, 2, 0)
+        local to = predictPosition(target.part, 0.15)
+        local dist = (to - from).Magnitude
+        local arc = Settings.cureFlaskArc or 0.55
+        local apex = from:Lerp(to, 0.5) + Vector3.new(0, dist * arc, 0)
+        aimAt(apex, Settings.cureFlaskSmooth or 0.2)
+        task.wait(0.03)
+        fireAbilityRemote({ "Killers", "Abilities", "Cure" }, { "ThrowFlask", "VisualizeFlask", "PrepareFlask" }, { apex, to, target.part })
+    end
+
+    local function doStalkerGrab(target)
+        if not target or not target.part then return end
+        if not canFireAbility("stalker_grab", 0.5) then return end
+        aimAt(target.part.Position, Settings.stalkerGrabSmooth or 0.22)
+        task.wait(0.03)
+        fireAbilityRemote({ "Killers", "Abilities", "Stalker" }, { "grab", "StartGrabHitbox" }, { target.part, target.plr.Character })
+    end
+
+    local function doAutoStalk()
+        if not Settings.stalkerAutoStalk then return end
+        local char = LocalPlayer.Character
+        if not char then return end
+        if char:GetAttribute("Stalking") == true then return end
+        if not canFireAbility("stalker_stalk", 1.0) then return end
+        fireAbilityRemote({ "Killers", "Abilities", "Stalker" }, { "Stalk", "StartStalk" }, {})
+    end
+
+    local function doButcherChain(target)
+        if not target or not target.part then return end
+        if not canFireAbility("butcher_chain", 0.5) then return end
+        local pred = predictPosition(target.part, Settings.butcherChainPrediction or 0.22)
+        aimAt(pred, Settings.butcherChainSmooth or 0.25)
+        task.wait(0.03)
+        fireAbilityRemote({ "Killers", "Abilities", "Butcher" }, { "ChainThrow", "ThrowChain" }, { pred, target.part })
+    end
+
+    -- Main loop
+    track(RunService.RenderStepped:Connect(function()
+        if App.destroyed then return end
+        refreshVisuals()
+        if not LocalPlayer.Character then return end
+
+        if Settings.gunAimbot and isAimKeyDown() then
+            local target = findBestTarget(Settings.gunAimbotFOV, Settings.gunAimbotPart, Settings.gunAimbotVisibleOnly)
+            if target and target.part then
+                local pred = predictPosition(target.part, Settings.gunAimbotPrediction or 0.12)
+                aimAt(pred, Settings.gunAimbotSmooth or 0.25)
+            end
+        end
+
+        if Settings.veilSpearAimbot then
+            local key = Enum.KeyCode[Settings.veilSpearKey] or Enum.KeyCode.R
+            if UIS:IsKeyDown(key) then
+                local target = findBestTarget(Settings.veilSpearFOV, "Head", false)
+                if target then doVeilSpear(target) end
+            end
+        end
+
+        if Settings.cureFlaskAimbot then
+            local key = Enum.KeyCode[Settings.cureFlaskKey] or Enum.KeyCode.T
+            if UIS:IsKeyDown(key) then
+                local target = findBestTarget(Settings.cureFlaskFOV, "Head", false)
+                if target then doCureFlask(target) end
+            end
+        end
+
+        if Settings.stalkerGrabAimbot then
+            local key = Enum.KeyCode[Settings.stalkerGrabKey] or Enum.KeyCode.F
+            if UIS:IsKeyDown(key) then
+                local target = findBestTarget(Settings.stalkerGrabFOV, "Head", false)
+                if target then doStalkerGrab(target) end
+            end
+        end
+
+        if Settings.stalkerAutoStalk then
+            doAutoStalk()
+        end
+
+        if Settings.butcherChainAimbot then
+            local key = Enum.KeyCode[Settings.butcherChainKey] or Enum.KeyCode.G
+            if UIS:IsKeyDown(key) then
+                local target = findBestTarget(Settings.butcherChainFOV, "Head", false)
+                if target then doButcherChain(target) end
+            end
+        end
+    end))
+
+    -- Cleanup
+    table.insert(App.cleanupCallbacks, function()
+        pcall(function() fovFrame:Destroy() end)
+        pcall(function() crossFrame:Destroy() end)
+        pcall(function() tracerLayer:Destroy() end)
+        pcall(function() hitmarker:Destroy() end)
+    end)
+
+    App.settingCallbacks["showFOVCircle"] = function() refreshVisuals() end
+    App.settingCallbacks["showCrosshair"] = function() refreshVisuals() end
+    App.settingCallbacks["gunAimbot"] = function(on)
+        if not on then AimState.toggled = false end
+        refreshVisuals()
+    end
+end)
