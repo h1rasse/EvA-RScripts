@@ -4662,6 +4662,7 @@ return (function(...)
     if
       workspace:FindFirstChild("Map")
       or workspace:FindFirstChild("GameMap")
+      or workspace:FindFirstChild("Mazes")
       or J:GetAttribute("RoundInProgress") == true
     then
       _G["_fAstMapSpawningUntil"] = math["max"](_G["_fAstMapSpawningUntil"] or 0, tick() + 3.5)
@@ -5022,7 +5023,11 @@ return (function(...)
         return j
       end
       u = Y
-      if not workspace:FindFirstChild("Map") and not workspace:FindFirstChild("GameMap") then
+      if
+        not workspace:FindFirstChild("Map")
+        and not workspace:FindFirstChild("GameMap")
+        and not workspace:FindFirstChild("Mazes")
+      then
         j = true
         return true
       end
@@ -5048,7 +5053,11 @@ return (function(...)
         return Y
       end
       F = j
-      if workspace:FindFirstChild("Map") or workspace:FindFirstChild("GameMap") then
+      if
+        workspace:FindFirstChild("Map")
+        or workspace:FindFirstChild("GameMap")
+        or workspace:FindFirstChild("Mazes")
+      then
         Y = true
         return true
       end
@@ -5515,7 +5524,12 @@ return (function(...)
       if (S - (_G["__fAstLastZombieContainerScan"] or 0)) >= 12 then
         _G["__fAstLastZombieContainerScan"] = S
         local j = { "Zombies", "zombies", "Summons" }
-        for B, P in ipairs({ workspace, workspace:FindFirstChild("Map"), workspace:FindFirstChild("GameMap") }) do
+        for B, P in ipairs({
+          workspace,
+          workspace:FindFirstChild("Map"),
+          workspace:FindFirstChild("GameMap"),
+          workspace:FindFirstChild("Mazes"),
+        }) do
           if P then
             for j, B in ipairs(j) do
               local M = P:FindFirstChild(B)
@@ -18527,7 +18541,11 @@ return (function(...)
     while (_G["_fAstMapSpawningUntil"] or 0) > tick() and (tick() - j) < 3 do
       task["wait"](0.35)
     end
-    local Y = workspace:FindFirstChild("Map") or workspace:FindFirstChild("GameMap") or workspace
+    local Y =
+      workspace:FindFirstChild("Map")
+      or workspace:FindFirstChild("GameMap")
+      or workspace:FindFirstChild("Mazes")
+      or workspace
     local F = workspace:FindFirstChild("Mazes")
     local d = (Y and Y:FindFirstChild("resources")) or workspace:FindFirstChild("resources")
     if _G["_fAstFallbackScannedMapRef"] ~= Y then
@@ -19532,7 +19550,7 @@ return (function(...)
     table["insert"](
       c,
       workspace["ChildAdded"]:Connect(function(j)
-        if j and (j["Name"] == "Map" or j["Name"] == "GameMap") then
+        if j and (j["Name"] == "Map" or j["Name"] == "GameMap" or j["Name"] == "Mazes") then
           _G["_fAstFallbackScannedMapRef"] = nil
           _G["_fAstFallbackGenDone"] = false
           _G["_fAstFallbackPalletDone"] = false
@@ -19544,7 +19562,7 @@ return (function(...)
     table["insert"](
       c,
       workspace["ChildRemoved"]:Connect(function(j)
-        if j and (j["Name"] == "Map" or j["Name"] == "GameMap") then
+        if j and (j["Name"] == "Map" or j["Name"] == "GameMap" or j["Name"] == "Mazes") then
           _G["_fAstFallbackScannedMapRef"] = nil
           _G["_fAstFallbackGenDone"] = false
           _G["_fAstFallbackPalletDone"] = false
