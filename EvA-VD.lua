@@ -74,6 +74,7 @@ local state = {
     pistolAimbot = false,
     gunTracer = false,
     gunHitmarker = false,
+    gunNoRecoil = false,
     drawFov = false,
     fovRadius = 120,
     crosshair = false,
@@ -635,6 +636,117 @@ isKillerPlayer = function(plr, char)
     end
     return false
 end
+local hookedTofEffects = nil
+local hookedCameraShaker = nil
+local originalTofAimDirection = nil
+local originalTofOwn = nil
+local originalShakeOnce = nil
+local originalStartShake = nil
+local function silentAimTarget()
+    if not state.tofSilentAim or state.destroyed or isKillerPlayer(LocalPlayer, LocalPlayer.Character) then return nil end
+    local camera = workspace.CurrentCamera
+    local localChar = LocalPlayer.Character
+    if not camera or not localChar then return nil end
+    local origin = camera.CFrame.Position
+    local best, bestDist = nil, 280
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.FilterDescendantsInstances = { localChar }
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and isKillerPlayer(plr, plr.Character) then
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            local part = plr.Character:FindFirstChild("Head") or plr.Character:FindFirstChild("HumanoidRootPart")
+            if hum and hum.Health > 0 and part then
+                local delta = part.Position - origin
+                local dist = delta.Magnitude
+                if dist < bestDist then
+                    local hit = workspace:Raycast(origin, delta, rayParams)
+                    if not hit or hit.Instance:IsDescendantOf(plr.Character) then
+                        best, bestDist = part, dist
+                    end
+                end
+            end
+        end
+    end
+    if not best then return nil end
+    local velocity = best.AssemblyLinearVelocity or Vector3.zero
+    local lead = math.clamp(tonumber(state.tofPrediction) or 25, 0, 50) / 100
+    return best.Position + Vector3.new(velocity.X, velocity.Y * 0.15, velocity.Z) * lead
+end
+local function ensureNoRecoilHook()
+    if hookedCameraShaker then return end
+    local modules = ReplicatedStorage:FindFirstChild("Modules")
+    local module = modules and modules:FindFirstChild("CameraShaker")
+    if not module then return end
+    local ok, shaker = pcall(require, module)
+    if not ok or type(shaker) ~= "table" then return end
+    hookedCameraShaker = shaker
+    if type(shaker.ShakeOnce) == "function" then
+        originalShakeOnce = shaker.ShakeOnce
+        shaker.ShakeOnce = function(self, ...)
+            if state.gunNoRecoil then return nil end
+            return originalShakeOnce(self, ...)
+        end
+    end
+    if type(shaker.StartShake) == "function" then
+        originalStartShake = shaker.StartShake
+        shaker.StartShake = function(self, ...)
+            if state.gunNoRecoil then
+                return { StartFadeOut = function() end }
+            end
+            return originalStartShake(self, ...)
+        end
+    end
+end
+local function ensureTofSilentAimHook()
+    local modules = ReplicatedStorage:FindFirstChild("Modules")
+    local items = modules and modules:FindFirstChild("Items")
+    local tof = items and items:FindFirstChild("TwistOfFate")
+    local effects = tof and tof:FindFirstChild("TwistoffateEffects")
+    if not effects then return end
+    local ok, api = pcall(require, effects)
+    if not ok or type(api) ~= "table" or hookedTofEffects == api then return end
+    hookedTofEffects = api
+    if type(api.aimDirection) == "function" then
+        originalTofAimDirection = api.aimDirection
+        api.aimDirection = function(character, ...)
+            local result = originalTofAimDirection(character, ...)
+            if state.tofSilentAim and character == LocalPlayer.Character then
+                local target = silentAimTarget()
+                if target then return target end
+            end
+            return result
+        end
+    end
+    if type(api.own) == "function" then
+        originalTofOwn = api.own
+        api.own = function(character, ...)
+            if character == LocalPlayer.Character and state.gunNoRecoil then ensureNoRecoilHook() end
+            return originalTofOwn(character, ...)
+        end
+    end
+end
+local function restoreCombatHooks()
+    if hookedTofEffects then
+        if originalTofAimDirection then hookedTofEffects.aimDirection = originalTofAimDirection end
+        if originalTofOwn then hookedTofEffects.own = originalTofOwn end
+    end
+    if hookedCameraShaker then
+        if originalShakeOnce then hookedCameraShaker.ShakeOnce = originalShakeOnce end
+        if originalStartShake then hookedCameraShaker.StartShake = originalStartShake end
+    end
+    hookedTofEffects, hookedCameraShaker = nil, nil
+    originalTofAimDirection, originalTofOwn = nil, nil
+    originalShakeOnce, originalStartShake = nil, nil
+end
+pcall(ensureTofSilentAimHook)
+pcall(ensureNoRecoilHook)
+table.insert(extraConns, RunService.Heartbeat:Connect(function()
+    if state.destroyed then return end
+    if state.tofSilentAim then pcall(ensureTofSilentAimHook) end
+    if state.gunNoRecoil then pcall(ensureNoRecoilHook) end
+end))
+
 local validKillersMap = {}
 pcall(function()
     local rsKillers = ReplicatedStorage:FindFirstChild("Killers")
@@ -2374,6 +2486,7 @@ local function unload()
     for obj, enabled in pairs(savedEffectEnabled) do if obj and obj.Parent then obj.Enabled = enabled end end
     local terrain = workspace:FindFirstChildOfClass("Terrain")
     if terrain and savedTerrainDecoration ~= nil then terrain.Decoration = savedTerrainDecoration end
+    pcall(restoreCombatHooks)
     pcall(function() combatFxFolder:Destroy() end)
     pcall(function() gui:Destroy() end)
 end
@@ -2605,12 +2718,13 @@ CombatTab:AddToggle("Aim Survivor", SyncSavedToggle("Aim Survivor", "aimSurvivor
 CombatTab:AddToggle("Pistol Aimbot", SyncSavedToggle("Pistol Aimbot", "pistolAimbot", false), function(v) DIST_API.state.pistolAimbot = v end)
 CombatTab:AddToggle("Gun Tracer", SyncSavedToggle("Gun Tracer", "gunTracer", false), function(v) DIST_API.state.gunTracer = v end)
 CombatTab:AddToggle("Gun Hitmarker", SyncSavedToggle("Gun Hitmarker", "gunHitmarker", false), function(v) DIST_API.state.gunHitmarker = v end)
+CombatTab:AddToggle("Gun No Recoil", SyncSavedToggle("Gun No Recoil", "gunNoRecoil", false), function(v) DIST_API.state.gunNoRecoil = v; if v then pcall(ensureNoRecoilHook) end end)
 CombatTab:AddToggle("Attack Target Lock", SyncSavedToggle("Attack Target Lock", "attackTargetLock", false), function(v) DIST_API.state.attackTargetLock = v end)
 CombatTab:AddToggle("Crosshair", SyncSavedToggle("Crosshair", "crosshair", false), function(v) DIST_API.state.crosshair = v end)
 CombatTab:AddToggle("Draw FOV", SyncSavedToggle("Draw FOV", "drawFov", false), function(v) DIST_API.state.drawFov = v end)
 CombatTab:AddSlider("FOV Radius", 40, 500, SyncSavedSlider("FOV Radius", "fovRadius", DIST_API.state.fovRadius), function(v) DIST_API.state.fovRadius = v end)
 CombatTab:AddSection("Twist of Fate V4")
-CombatTab:AddToggle("ToF Silent Aim", SyncSavedToggle("ToF Silent Aim", "tofSilentAim", false), function(v) DIST_API.state.tofSilentAim = v end)
+CombatTab:AddToggle("ToF Silent Aim", SyncSavedToggle("ToF Silent Aim", "tofSilentAim", false), function(v) DIST_API.state.tofSilentAim = v; if v then pcall(ensureTofSilentAimHook) end end)
 CombatTab:AddSlider("ToF Prediction", 0, 50, SyncSavedSlider("ToF Prediction", "tofPrediction", DIST_API.state.tofPrediction), function(v) DIST_API.state.tofPrediction = v end)
 CombatTab:AddSection("Auto Parry")
 CombatTab:AddToggle("Auto Parry", SyncSavedToggle("Auto Parry", "autoParry", false), function(v) DIST_API.state.autoParry = v end)
@@ -2691,6 +2805,7 @@ local HubI18nEnToPt = {
     ["Pistol Aimbot"] = "Aimbot de Pistola",
     ["Gun Tracer"] = "Rastro da Arma",
     ["Gun Hitmarker"] = "Hitmarker da Arma",
+    ["Gun No Recoil"] = "Sem Recuo da Arma",
     ["Attack Target Lock"] = "Travar Alvo ao Atacar",
     ["Crosshair"] = "Mira Central",
     ["Draw FOV"] = "Mostrar FOV",
