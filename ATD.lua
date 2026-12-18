@@ -18,7 +18,7 @@ pcall(function() VirtualInputManager = game:GetService("VirtualInputManager") en
 
 local LocalPlayer = Players.LocalPlayer
 while not LocalPlayer do
-    task.wait(0.1)
+    task.wait(0.1)  
     LocalPlayer = Players.LocalPlayer
 end
 
@@ -2159,6 +2159,34 @@ pcall(function()
         circleRayParams.FilterDescendantsInstances = circleIgnore
     end
 
+    local circleOuter, circleInner = nil, nil
+
+    -- Ring made of short rotating dashes (drawn on a 512x512 SurfaceGui canvas)
+    local function makeDashRing(parent, name, count, radius, dashLen, thickness, transparency)
+        local holder = Instance.new("Frame")
+        holder.Name = name
+        holder.AnchorPoint = Vector2.new(0.5, 0.5)
+        holder.Position = UDim2.fromScale(0.5, 0.5)
+        holder.Size = UDim2.fromOffset(512, 512)
+        holder.BackgroundTransparency = 1
+        holder.BorderSizePixel = 0
+        holder.Parent = parent
+        for i = 0, count - 1 do
+            local a = (i / count) * math.pi * 2
+            local dash = Instance.new("Frame")
+            dash.AnchorPoint = Vector2.new(0.5, 0.5)
+            dash.Position = UDim2.fromOffset(256 + math.cos(a) * radius, 256 + math.sin(a) * radius)
+            dash.Size = UDim2.fromOffset(dashLen, thickness)
+            dash.Rotation = math.deg(a) + 90
+            dash.BackgroundColor3 = Color3.fromRGB(245, 245, 250)
+            dash.BackgroundTransparency = transparency
+            dash.BorderSizePixel = 0
+            dash.Parent = holder
+            Instance.new("UICorner", dash).CornerRadius = UDim.new(1, 0)
+        end
+        return holder
+    end
+
     local function buildCirclePart()
         local part = Instance.new("Part")
         part.Name = "VD_ParryRangeCircle"
@@ -2179,47 +2207,31 @@ pcall(function()
         sg.CanvasSize = Vector2.new(512, 512)
         sg.AlwaysOnTop = false
         sg.LightInfluence = 0
-        sg.Brightness = 1.4
+        sg.Brightness = 1.3
         sg.ResetOnSpawn = false
         sg.Parent = part
 
-        -- soft translucent fill
-        local fill = Instance.new("Frame")
-        fill.Name = "Fill"
-        fill.AnchorPoint = Vector2.new(0.5, 0.5)
-        fill.Position = UDim2.fromScale(0.5, 0.5)
-        fill.Size = UDim2.new(1, -16, 1, -16)
-        fill.BackgroundColor3 = Color3.fromRGB(240, 240, 245)
-        fill.BackgroundTransparency = 0.93
-        fill.BorderSizePixel = 0
-        fill.Parent = sg
-        Instance.new("UICorner", fill).CornerRadius = UDim.new(0.5, 0)
+        -- faint guide line so the exact range edge stays readable
+        local guide = Instance.new("Frame")
+        guide.Name = "Guide"
+        guide.AnchorPoint = Vector2.new(0.5, 0.5)
+        guide.Position = UDim2.fromScale(0.5, 0.5)
+        guide.Size = UDim2.fromOffset(484, 484)
+        guide.BackgroundTransparency = 1
+        guide.BorderSizePixel = 0
+        guide.Parent = sg
+        Instance.new("UICorner", guide).CornerRadius = UDim.new(0.5, 0)
+        local gs = Instance.new("UIStroke")
+        gs.Color = Color3.fromRGB(245, 245, 250)
+        gs.Thickness = 1.5
+        gs.Transparency = 0.82
+        gs.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        gs.Parent = guide
 
-        -- crisp outer ring
-        local stroke = Instance.new("UIStroke")
-        stroke.Name = "Ring"
-        stroke.Color = Color3.fromRGB(245, 245, 250)
-        stroke.Thickness = 7
-        stroke.Transparency = 0.15
-        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-        stroke.Parent = fill
-
-        -- thin inner ring for depth
-        local inner = Instance.new("Frame")
-        inner.Name = "Inner"
-        inner.AnchorPoint = Vector2.new(0.5, 0.5)
-        inner.Position = UDim2.fromScale(0.5, 0.5)
-        inner.Size = UDim2.new(1, -44, 1, -44)
-        inner.BackgroundTransparency = 1
-        inner.BorderSizePixel = 0
-        inner.Parent = sg
-        Instance.new("UICorner", inner).CornerRadius = UDim.new(0.5, 0)
-        local innerStroke = Instance.new("UIStroke")
-        innerStroke.Color = Color3.fromRGB(245, 245, 250)
-        innerStroke.Thickness = 2
-        innerStroke.Transparency = 0.6
-        innerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-        innerStroke.Parent = inner
+        -- outer: 24 long dashes (rotates clockwise)
+        circleOuter = makeDashRing(sg, "Outer", 24, 242, 40, 7, 0.1)
+        -- inner: 36 short ticks (rotates the other way, softer)
+        circleInner = makeDashRing(sg, "Inner", 36, 214, 12, 4, 0.55)
 
         part.Parent = workspace
         return part
@@ -2239,6 +2251,13 @@ pcall(function()
             circleSmoothPos = nil
         end
         refreshCircleIgnore()
+
+        -- slow spin: outer clockwise, inner counter-clockwise
+        if circleOuter and circleOuter.Parent then
+            local t = os.clock()
+            circleOuter.Rotation = (t * 28) % 360
+            if circleInner then circleInner.Rotation = -((t * 18) % 360) end
+        end
 
         local diameter = Settings.ParryRange * 2
         circlePart.Size = Vector3.new(diameter, CIRCLE_THICKNESS, diameter)
