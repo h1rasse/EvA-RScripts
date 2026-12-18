@@ -28908,73 +28908,198 @@ return (function(...)
       Settings = true,
     })
     local tabs = {}
+    local modules = {}
+    local tabDefs = {
+      Combat = { "Combat", "crosshair" },
+      Survivor = { "Survivor", "heart" },
+      Visuals = { "Visuals", "eye" },
+      Players = { "Players", "users" },
+      Camera = { "Camera", "camera" },
+      World = { "World", "globe" },
+      Cosmetics = { "Cosmetics", "sparkles" },
+      Settings = { "Settings", "settings" },
+    }
+
     local function cleanFlag(key)
       return "VD_" .. tostring(key):gsub("[^%w]", "_")
     end
-    local function category(key)
-      local k = tostring(key):lower()
-      if
-        k:find("esp")
-        or k:find("visual")
-        or k:find("color")
-        or k:find("cham")
-        or k:find("aura")
-        or k:find("world")
-        or k:find("fog")
-        or k:find("bright")
-        or k:find("camera")
-      then
-        return "Visuals", "eye"
-      end
-      if
-        k:find("killer")
-        or k:find("aim")
-        or k:find("parry")
-        or k:find("gun")
-        or k:find("spear")
-        or k:find("flask")
-        or k:find("stalk")
-        or k:find("butcher")
-        or k:find("shadow")
-        or k:find("attack")
-      then
-        return "Combat", "crosshair"
-      end
-      if
-        k:find("perk")
-        or k:find("heal")
-        or k:find("skill")
-        or k:find("repair")
-        or k:find("vault")
-        or k:find("pallet")
-        or k:find("unhook")
-        or k:find("dodge")
-        or k:find("sprint")
-        or k:find("slow")
-        or k:find("fall")
-      then
-        return "Helpers", "sparkles"
-      end
-      if
-        k:find("staff")
-        or k:find("language")
-        or k:find("config")
-        or k:find("copy")
-        or k:find("custom")
-        or k:find("stretch")
-      then
-        return "Settings", "settings"
-      end
-      return "General", "home"
-    end
-    local function getTab(name, icon)
+
+    local function getTab(name)
       if tabs[name] then
         return tabs[name]
       end
-      local tab = evaWindow:Tab({ Title = name, Icon = icon })
-      tabs[name] = tab:Module({ Title = name, Toggle = false, Opened = true })
+      local def = tabDefs[name] or { name, "home" }
+      tabs[name] = evaWindow:Tab({ Title = def[1], Icon = def[2] })
       return tabs[name]
     end
+
+    local function getModule(tabName, sectionName)
+      local id = tabName .. "/" .. sectionName
+      if modules[id] then
+        return modules[id]
+      end
+      modules[id] = getTab(tabName):Module({
+        Title = sectionName,
+        Toggle = false,
+        Opened = true,
+      })
+      return modules[id]
+    end
+
+    local function groupFor(key)
+      local k = tostring(key):lower()
+      if k:find("visualskin") then
+        return "Cosmetics", "Killer Skin Changer"
+      end
+      if
+        k:find("cosmetic")
+        or k:find("wing")
+        or k:find("halo")
+        or k:find("horn")
+        or k:find("soultrail")
+        or k:find("chinahat")
+        or k:find("orbit")
+        or k:find("jumpwave")
+        or k:find("korblox")
+        or k:find("headless")
+        or k:find("bodyaura")
+        or k:find("walkwave")
+        or k:find("sigil")
+        or k:find("auraring")
+        or k:find("glow")
+      then
+        if k:find("korblox") or k:find("headless") then
+          return "Cosmetics", "Avatar Cosmetics"
+        end
+        if k:find("wing") or k:find("halo") or k:find("horn") or k:find("chinahat") then
+          return "Cosmetics", "Headwear & Wings"
+        end
+        return "Cosmetics", "Aura & Body Effects"
+      end
+      if k:find("customcam") or k:find("widecamera") or k:find("camerafov") or k:find("camerazoom") then
+        if k:find("dist") or k:find("lag") or k:find("shoulder") or k:find("height") or k:find("depth") then
+          return "Camera", "Camera Position"
+        end
+        return "Camera", "Custom Camera"
+      end
+      if
+        k:find("world")
+        or k == "fullbright"
+        or k == "removefog"
+        or k == "noblur"
+        or k == "lightingpreset"
+        or k == "removevisualeffects"
+        or k == "removegrass"
+        or k == "fpsboost"
+        or k == "stretchedres"
+        or k == "stretchratio"
+      then
+        if k:find("fog") or k:find("atmos") or k:find("saturation") or k:find("tint") or k:find("contrast") then
+          return "World", "Fog & Color Grading"
+        end
+        if k:find("sky") or k:find("cloud") or k:find("star") or k:find("celestial") then
+          return "World", "Sky & Clouds"
+        end
+        if k:find("fps") or k:find("grass") or k:find("visualeffects") or k:find("stretch") then
+          return "World", "Performance"
+        end
+        return "World", "Lighting"
+      end
+      if k:find("copyavatar") or k:find("killerinfocard") then
+        return "Players", "Player List & Avatar"
+      end
+      if k:find("esp") or k:find("cham") or k:find("maskalert") or k:find("showname") or k:find("showdistance") then
+        if
+          k:find("gen")
+          or k:find("pallet")
+          or k:find("window")
+          or k:find("halloween")
+          or k:find("trap")
+          or k:find("zombie")
+          or k:find("item")
+          or k:find("hook")
+          or k:find("hatch")
+        then
+          return "Visuals", "Map ESP"
+        end
+        return "Visuals", "Player ESP"
+      end
+      if
+        k:find("parry")
+        or k:find("shadowclone")
+        or k:find("autocrouch")
+        or k:find("autododge")
+        or k:find("palletstun")
+      then
+        return "Combat", "Auto Defense"
+      end
+      if
+        k:find("gun")
+        or k:find("aim")
+        or k:find("attack")
+        or k:find("fov")
+        or k:find("crosshair")
+        or k:find("flashlight")
+        or k:find("jukecam")
+        or k:find("facingline")
+        or k:find("warning")
+        or k:find("targetlock")
+        or k:find("lunge")
+        or k:find("abyssslow")
+        or k:find("trajectory")
+      then
+        return "Combat", "Aim & Lock-On"
+      end
+      if
+        k:find("killer")
+        or k:find("spear")
+        or k:find("flask")
+        or k:find("stalker")
+        or k:find("butcher")
+        or k:find("cure")
+        or k:find("veil")
+      then
+        if k:find("farm") or k:find("autoattack") or k:find("teleport") or k:find("break") or k:find("pickup") then
+          return "Combat", "Killer Auto-Farm"
+        end
+        return "Combat", "Killer Skill Lock"
+      end
+      if
+        k:find("fakeperk")
+        or k:find("quickrecovery")
+        or k:find("adrenaline")
+        or k:find("tenacity")
+        or k:find("lithe")
+        or k:find("sprintburst")
+        or k:find("alert")
+      then
+        return "Survivor", "Fake Perks"
+      end
+      if
+        k:find("moonwalk")
+        or k:find("fakelag")
+        or k:find("spin360")
+        or k:find("invisible")
+        or k:find("autosprint")
+        or k:find("vault")
+        or k:find("palletdrop")
+        or k:find("palletslide")
+        or k:find("unhook")
+        or k:find("clearstun")
+        or k:find("antifall")
+        or k == "deadhard"
+      then
+        return "Survivor", "Movement & Tasks"
+      end
+      if k:find("skillcheck") or k:find("repair") or k:find("beartrap") or k:find("heal") or k:find("selfheal") then
+        return "Survivor", "Skill Checks & Tasks"
+      end
+      if k:find("staff") or k:find("language") or k:find("config") or k:find("key") or k:find("stream") then
+        return "Settings", "Settings & Keybinds"
+      end
+      return "Settings", "General"
+    end
+
     local function refreshState(key)
       pcall(W)
       if type(ec) == "function" then
@@ -29027,7 +29152,8 @@ return (function(...)
     table.sort(keys)
     for _, key in ipairs(keys) do
       local value = I[key]
-      local tab = getTab(category(key))
+      local tabName, sectionName = groupFor(key)
+      local tab = getModule(tabName, sectionName)
       if type(value) == "boolean" then
         tab:Toggle({
           Title = key,
