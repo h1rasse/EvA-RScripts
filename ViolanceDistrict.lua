@@ -764,6 +764,13 @@ return (function(...)
   local function i()
     C(false)
   end
+  _G["_fAstAdapterSetAutoContinuousRepair"] = function(enabled)
+    if enabled then
+      C(true)
+    else
+      i()
+    end
+  end
   pcall(function()
     C()
   end)
@@ -4095,6 +4102,7 @@ return (function(...)
       end
     end)
   end
+  _G["_fAstAdapterRefreshLighting"] = qF
   local function bF(j, u, Y, F)
     if not j or not j["Parent"] then
       return
@@ -4237,6 +4245,7 @@ return (function(...)
       table["clear"](mF)
     end
   end
+  _G["_fAstAdapterRefreshRemoveGrass"] = rF
   local function wF(j)
     local u = (j ~= nil) and j or (I["RemoveVisualEffects"] == true)
     if u then
@@ -4304,6 +4313,7 @@ return (function(...)
       end)
     end
   end
+  _G["_fAstAdapterRefreshVisualEffects"] = wF
   local QF = {}
   local function pF(j)
     local u = (j ~= nil) and j or (I["FPSBoost"] == true)
@@ -4358,6 +4368,7 @@ return (function(...)
     end)
     pcall(qF)
   end
+  _G["_fAstAdapterRefreshFPSBoost"] = pF
   local function HF()
     if not I["RemoveVisualEffects"] then
       return
@@ -11943,6 +11954,7 @@ return (function(...)
         end
       end
     end
+    _G["_fAstAdapterRefreshFOV"] = d
   end
   local hc = nil
   local function Wc()
@@ -11997,6 +12009,7 @@ return (function(...)
       u["Enabled"] = j
     end
   end
+  _G["_fAstAdapterRefreshCrosshair"] = vc
   local function Ec(j)
     if not j then
       return nil
@@ -21012,6 +21025,14 @@ return (function(...)
       end
     end
   end
+  _G["_fAstAdapterRefreshUnhook"] = function()
+    if type(Kg) == "function" then
+      pcall(Kg)
+    end
+    if type(Ug) == "function" then
+      pcall(Ug)
+    end
+  end
   pcall(function()
     local j = J:FindFirstChild("Modules")
     local u = j and j:FindFirstChild("Survivors")
@@ -23633,6 +23654,7 @@ return (function(...)
       end
     end
   end
+  _G["_fAstAdapterApplyWideCamera"] = tg
   local zg
   do
     (function()
@@ -26803,6 +26825,7 @@ return (function(...)
     end
   end
   A:BindToRenderStep("fAst_StretchedRes_Pre", Enum["RenderPriority"]["Camera"]["Value"] - 1, lg)
+  _G["_fAstAdapterRestoreStretch"] = F
   do
     (function()
       local j = nil
@@ -29100,13 +29123,86 @@ return (function(...)
       return "Settings", "General"
     end
 
+    local function safeCall(fn, ...)
+      if type(fn) == "function" then
+        return pcall(fn, ...)
+      end
+    end
+    local function callGlobal(name, ...)
+      return safeCall(_G[name], ...)
+    end
+    local controls = {}
+    local skinCatalog = nil
+    local skinChanger = _G["_fAstSkinChanger"]
+    if skinChanger and type(skinChanger["getCatalog"]) == "function" then
+      local ok, catalog = pcall(skinChanger["getCatalog"], true)
+      if ok and type(catalog) == "table" then
+        skinCatalog = catalog
+      end
+    end
+    local function skinNameValues()
+      local values = {}
+      local available = skinCatalog and skinCatalog["skins"] and skinCatalog["skins"][I["VisualSkinKiller"]]
+      if type(available) == "table" then
+        for _, name in ipairs(available) do
+          if type(name) == "string" and not table.find(values, name) then
+            table.insert(values, name)
+          end
+        end
+      end
+      if #values == 0 and type(I["VisualSkinName"]) == "string" then
+        table.insert(values, I["VisualSkinName"])
+      end
+      return values
+    end
+    local function skinWeaponValues()
+      local values = { "Auto" }
+      local killer = tostring(I["VisualSkinKiller"] or "")
+      local byKiller = skinCatalog and skinCatalog["weaponsByKiller"] and skinCatalog["weaponsByKiller"][killer]
+      if type(byKiller) == "table" then
+        for _, name in ipairs(byKiller) do
+          local value = killer .. ":" .. tostring(name)
+          if not table.find(values, value) then
+            table.insert(values, value)
+          end
+        end
+      end
+      local allWeapons = skinCatalog and skinCatalog["allWeapons"]
+      if type(allWeapons) == "table" then
+        for _, value in ipairs(allWeapons) do
+          if type(value) == "string" and not table.find(values, value) then
+            table.insert(values, value)
+          end
+        end
+      end
+      if type(I["VisualSkinWeapon"]) == "string" and not table.find(values, I["VisualSkinWeapon"]) then
+        table.insert(values, I["VisualSkinWeapon"])
+      end
+      return values
+    end
+    local function updateSkinSelectorOptions()
+      local names = skinNameValues()
+      if #names > 0 and not table.find(names, I["VisualSkinName"]) then
+        I["VisualSkinName"] = names[1]
+      end
+      local weapons = skinWeaponValues()
+      if #weapons > 0 and not table.find(weapons, I["VisualSkinWeapon"]) then
+        I["VisualSkinWeapon"] = weapons[1]
+      end
+      if controls["VisualSkinName"] then
+        safeCall(controls["VisualSkinName"]["Refresh"], controls["VisualSkinName"], names, true)
+      end
+      if controls["VisualSkinWeapon"] then
+        safeCall(controls["VisualSkinWeapon"]["Refresh"], controls["VisualSkinWeapon"], weapons, true)
+      end
+    end
     local function refreshState(key)
       pcall(W)
       if type(ec) == "function" then
         pcall(ec)
       end
       if key == "KillerESP" or key == "SurvivorESP" then
-        pcall(Bg)
+        safeCall(Bg)
       elseif
         key == "GenESP"
         or key == "HookHatchESP"
@@ -29115,18 +29211,224 @@ return (function(...)
         or key == "WindowESP"
         or key == "TrapESP"
       then
-        pcall(Pg, 0)
+        safeCall(Pg, 0)
       elseif key == "ZombieESP" or key == "SurvivorItemESP" then
-        pcall(oc, true)
+        safeCall(oc, true)
       end
-      if key == "Fullbright" or key == "RemoveFog" or key == "NoBlur" or key:find("World") then
-        if type(qF) == "function" then
-          pcall(qF)
+      if key == "Fullbright" or key == "RemoveFog" or key == "NoBlur" or key == "LightingPreset" then
+        callGlobal("_fAstAdapterRefreshLighting")
+      elseif key == "RemoveVisualEffects" then
+        callGlobal("_fAstAdapterRefreshVisualEffects")
+      elseif key == "RemoveGrass" then
+        callGlobal("_fAstAdapterRefreshRemoveGrass")
+      elseif key == "FPSBoost" then
+        callGlobal("_fAstAdapterRefreshFPSBoost")
+      end
+      if key:find("World") then
+        callGlobal("_fAstApplyWorldCustom", false)
+        callGlobal("_fAstAdapterRefreshLighting")
+      end
+
+      if key == "AutoContinuousRepair" then
+        callGlobal("_fAstAdapterSetAutoContinuousRepair", I[key] == true)
+      elseif key == "Crosshair" then
+        callGlobal("_fAstAdapterRefreshCrosshair")
+      elseif key == "DrawFOV" or key == "FovRadius" then
+        callGlobal("_fAstAdapterRefreshFOV")
+        callGlobal("_fAstAdapterRefreshCrosshair")
+      elseif key == "WideCamera" then
+        callGlobal("_fAstAdapterApplyWideCamera", not I[key])
+      elseif key == "CameraFov" and I["WideCamera"] then
+        callGlobal("_fAstAdapterApplyWideCamera", false)
+      elseif key == "CameraZoomOut" then
+        callGlobal("_fAstAdapterApplyWideCamera", false, true)
+      elseif key == "StretchedRes" and not I[key] then
+        callGlobal("_fAstAdapterRestoreStretch")
+      elseif key == "KillerAttackWarning" or key == "KillerFacingLine" or key == "AutoParry" then
+        if not I["KillerAttackWarning"] and not I["KillerFacingLine"] and not I["AutoParry"] then
+          safeCall(pc)
+        else
+          safeCall(Hc, true)
         end
+        if key == "AutoParry" and I[key] then
+          callGlobal("_fAstEnsureParryClientHook")
+        end
+      elseif key == "ParryCircle" or key == "ParrySpeed" or key == "ParryMaxRange" then
+        if I["AutoParry"] or key == "ParryCircle" then
+          safeCall(Hc, true)
+        end
+      elseif key == "FakePerkLithe" or key == "FakePerkSnakeStep" or key == "FakePerkHyperactive" or key == "AntiFallSlow" then
+        if I[key] then
+          callGlobal("_fAstEnsureSurvMoveHook")
+        end
+        if key == "AntiFallSlow" then
+          safeCall(Dg, not I[key])
+        end
+      elseif key == "AutoSprint" then
+        if I[key] then
+          callGlobal("_fAstEnsureSurvAnimHook")
+        end
+      elseif key == "DeadHard" or key == "Moonwalk" or key == "FakeLag" or key == "Spin360" or key == "Invisible" then
+        if key ~= "DeadHard" and not I[key] then
+          local moveTech = _G["_fAstMoveTech"]
+          local method = moveTech and moveTech[
+            key == "Moonwalk" and "setMoonwalk"
+              or key == "FakeLag" and "setFakeLag"
+              or key == "Spin360" and "setSpin360"
+              or "setInvisible"
+          ]
+          safeCall(method, false)
+        end
+      elseif key == "EmoteSpamUI" then
+        callGlobal("_fAstSetEmoteSpamUiVisible", I[key] == true)
+        callGlobal("_fAstRefreshEmoteSpamKeyLabel")
+      elseif key == "FastVault" or key == "KillerFastVault" or key == "FastVaultSpeed" or key == "KillerVaultSpeed" then
+        if I[key] and key == "FastVault" then
+          callGlobal("_fAstEnsureSurvAnimHook")
+        end
+        safeCall(eg)
+      elseif key == "KillerFastBreak" or key == "KillerFastPickup" then
+        safeCall(Sg)
+      elseif key == "ClearStun" then
+        safeCall(yg, I[key])
+        if I[key] then
+          safeCall(fg)
+        end
+      elseif key == "FastPalletDrop" or key == "FastPalletDropSpeed" then
+        safeCall(Vg)
+      elseif key == "FastPalletSlide" or key == "FastPalletSlideSpeed" then
+        if I["FastPalletSlide"] then
+          callGlobal("_fAstEnsureSurvAnimHook")
+          callGlobal("_fAstEnsureSurvActHook")
+        end
+        safeCall(og)
+      elseif key == "FastUnhook" then
+        callGlobal("_fAstAdapterRefreshUnhook")
+      elseif key == "WallXray" then
+        if not I[key] then
+          safeCall(hg)
+        end
+      elseif key == "EnemySpearTrajectory" or key == "VeilSpearTrajectory" then
+        if not I["EnemySpearTrajectory"] and not I["VeilSpearTrajectory"] then
+          if key == "EnemySpearTrajectory" then
+            safeCall(S, nil, false)
+          else
+            safeCall(S, nil, nil, false)
+          end
+        end
+      elseif key == "GunTracer" and not I[key] then
+        safeCall(e, nil, nil, false)
+      elseif key == "GunAimbot" then
+        if I[key] then
+          callGlobal("_fAstEnsureNoRecoilCameraHook")
+          callGlobal("_fAstEnsureTofFxHook")
+          callGlobal("_fAstEnsureSpearNcHook")
+          if not _G["_fAstSpearNcHooked"] then
+            callGlobal("_fAstInstallTofProxy", true)
+          end
+        else
+          callGlobal("_fAstResetTofInstantCharge", true)
+        end
+      elseif key == "VeilSpearSilentAim" then
+        if I[key] then
+          callGlobal("_fAstEnsureVeilPredictHook")
+          callGlobal("_fAstEnsureSpearNcHook")
+          if not _G["_fAstSpearNcHooked"] then
+            callGlobal("_fAstInstallSpearProxy")
+          end
+        end
+      elseif key == "CureFlaskAimbot" then
+        if I[key] then
+          callGlobal("_fAstEnsureCurePredictHook")
+          callGlobal("_fAstEnsureSpearNcHook")
+        end
+      elseif key == "ButcherChainAimbot" then
+        if I[key] then
+          callGlobal("_fAstEnsureButcherPredictHook")
+          callGlobal("_fAstEnsureSpearNcHook")
+        end
+      elseif key == "KillerAutoSkill" then
+        if I[key] then
+          callGlobal("_fAstEnsureVeilPredictHook")
+        end
+      elseif key == "KillerTeleportHit" or key == "KillerTeleportHitMode" then
+        callGlobal("_fAstUpdateBlinkHitMobBtn")
+      elseif key == "VisualSkinEnabled" then
+        local skinChanger = _G["_fAstSkinChanger"]
+        if skinChanger then
+          safeCall(I[key] and skinChanger["applyNow"] or skinChanger["reset"])
+        end
+      elseif key == "VisualSkinKiller" or key == "VisualSkinName" or key == "VisualSkinWeapon" then
+        if key == "VisualSkinKiller" then
+          updateSkinSelectorOptions()
+        end
+        local skinChanger = _G["_fAstSkinChanger"]
+        if I["VisualSkinEnabled"] and skinChanger then
+          safeCall(skinChanger["applyNow"])
+        end
+      elseif key == "CosmeticKorblox" or key == "CosmeticHeadless" then
+        callGlobal("_fAstApplyBodyCosmetics", false)
+      elseif key == "KillerInfoCard" and I[key] then
+        callGlobal("_fAstResetKillerInfoCard")
+      elseif key == "StaffDetectEnabled" and I[key] then
+        callGlobal("_fAstScanStaffNow")
+      elseif key == "CustomRedStain" or key == "RedStainColor" or key == "RedStainColorR" or key == "RedStainColorG" or key == "RedStainColorB" then
+        safeCall(oc, true)
+        safeCall(Hc, true)
+      elseif key == "ShadowCloneInstant" or key == "ShadowCloneAutoBait" then
+        if I[key] then
+          callGlobal("_fAstEnsureShadowCloneHook")
+        end
+        callGlobal("_fAstUpdateShadowCloneMobBtn")
+      elseif key == "AutoKillerHop" and I[key] then
+        callGlobal("_fAstGetKillerQueueInfo")
+      end
+      if key == "CustomCamPreset" then
+        local presets = {
+          DBDClose = { 8, 85, 10, 18, 0 },
+          DBDWide = { 13, 78, 14, 22, 0 },
+          Cinematic = { 10, 90, 18, 15, -4 },
+        }
+        local values = presets[I[key]] or presets.DBDClose
+        I["CustomCamDist"], I["CustomCamLag"], I["CustomCamShoulderX"], I["CustomCamHeightY"], I["CustomCamDepthZ"] = table.unpack(values)
+        local presetKeys = { "CustomCamDist", "CustomCamLag", "CustomCamShoulderX", "CustomCamHeightY", "CustomCamDepthZ" }
+        for index, presetKey in ipairs(presetKeys) do
+          local control = controls[presetKey]
+          if control then
+            safeCall(control.Set, control, values[index], true)
+          end
+        end
+        pcall(W)
+      elseif key == "ParryPlatformPreset" then
+        local touch = game:GetService("UserInputService").TouchEnabled
+        I["ParrySpeed"] = I[key] == "Mobile" and 60 or (I[key] == "PC" and 55 or (touch and 60 or 55))
+        local speedControl = controls["ParrySpeed"]
+        if speedControl then
+          safeCall(speedControl.Set, speedControl, I["ParrySpeed"], true)
+        end
+        if I["AutoParry"] then
+          safeCall(Hc, true)
+        end
+      end
+      if key == "AutoSkillCheckMode" then
+        pcall(W)
       end
     end
     local function sliderBounds(key, value)
       local k = tostring(key):lower()
+      local cameraRanges = {
+        CustomCamDist = { 3, 28 },
+        CustomCamLag = { 0, 95 },
+        CustomCamShoulderX = { -30, 30 },
+        CustomCamHeightY = { -20, 40 },
+        CustomCamDepthZ = { -20, 20 },
+        CameraFov = { 70, 150 },
+        CameraZoomOut = { 8, 45 },
+      }
+      local cameraRange = cameraRanges[key]
+      if cameraRange then
+        return cameraRange[1], cameraRange[2]
+      end
       if k:find("color") or k:match("r$") or k:match("g$") or k:match("b$") then
         return 0, 255
       end
@@ -29158,7 +29460,32 @@ return (function(...)
       KillerFarmChar = { "Auto", "Abysswalker", "Veil", "Stalker", "Hidden", "Cure", "Masked", "Jason", "Butcher" },
       KillerTeleportHitMode = { "Key", "M1" },
       CustomCamPreset = { "DBDClose", "DBDWide", "Cinematic" },
+      ParryPlatformPreset = { "Auto", "PC", "Mobile" },
     }
+    if skinCatalog then
+      local killers = {}
+      for _, name in ipairs(skinCatalog["killers"] or {}) do
+        if type(name) == "string" and not table.find(killers, name) then
+          table.insert(killers, name)
+        end
+      end
+      if type(I["VisualSkinKiller"]) == "string" and not table.find(killers, I["VisualSkinKiller"]) then
+        table.insert(killers, I["VisualSkinKiller"])
+      end
+      table.sort(killers)
+      if #killers > 0 then
+        dropdowns["VisualSkinKiller"] = killers
+      end
+      local names = skinNameValues()
+      local weapons = skinWeaponValues()
+      if #names > 0 then
+        dropdowns["VisualSkinName"] = names
+      end
+      if #weapons > 0 then
+        dropdowns["VisualSkinWeapon"] = weapons
+      end
+    end
+    updateSkinSelectorOptions()
     local keys = {}
     for key in pairs(I) do
       table.insert(keys, tostring(key))
@@ -29169,7 +29496,7 @@ return (function(...)
       local tabName, sectionName = groupFor(key)
       local tab = getModule(tabName, sectionName)
       if type(value) == "boolean" then
-        tab:Toggle({
+        controls[key] = tab:Toggle({
           Title = key,
           Default = value,
           Flag = cleanFlag(key),
@@ -29180,7 +29507,7 @@ return (function(...)
         })
       elseif type(value) == "number" and value == value then
         local minValue, maxValue = sliderBounds(key, value)
-        tab:Slider({
+        controls[key] = tab:Slider({
           Title = key,
           Min = minValue,
           Max = maxValue,
@@ -29194,7 +29521,7 @@ return (function(...)
       elseif type(value) == "string" then
         local values = dropdowns[key]
         if values then
-          tab:Dropdown({
+          controls[key] = tab:Dropdown({
             Title = key,
             Values = values,
             Default = table.find(values, value) and value or values[1],
@@ -29230,6 +29557,179 @@ return (function(...)
         })
       end
     end
+    local function addAction(tabName, sectionName, title, icon, style, callback, confirm)
+      local module = getModule(tabName, sectionName)
+      pcall(function()
+        module:Button({
+          Title = title,
+          Icon = icon,
+          Style = style or "Ghost",
+          Confirm = confirm,
+          Callback = callback,
+        })
+      end)
+    end
+    addAction("Cosmetics", "Killer Skin Changer", "Preview skin on avatar", "eye", "Ghost", function()
+      local api = _G["_fAstSkinChanger"]
+      if api then
+        safeCall(api["previewAvatar"])
+      end
+    end)
+    addAction("Cosmetics", "Killer Skin Changer", "Reset visual skin", "rotate-ccw", "Danger", function()
+      local api = _G["_fAstSkinChanger"]
+      if api then
+        safeCall(api["reset"])
+      end
+    end)
+    addAction("Players", "Player List & Avatar", "Copy avatar from username", "copy", "Primary", function()
+      local api = _G["_fAstAvatarCopier"]
+      if api then
+        safeCall(api["copy"], tostring(I["CopyAvatarUsername"] or ""))
+      end
+    end)
+    addAction("Players", "Player List & Avatar", "Reset copied avatar", "rotate-ccw", "Danger", function()
+      local api = _G["_fAstAvatarCopier"]
+      if api then
+        safeCall(api["reset"])
+      end
+    end)
+    addAction("Camera", "Camera Position", "Reset custom camera preset", "camera", "Ghost", function()
+      I["CustomCamPreset"] = "DBDClose"
+      local presetControl = controls["CustomCamPreset"]
+      if presetControl then
+        safeCall(presetControl.Set, presetControl, "DBDClose", true)
+      end
+      refreshState("CustomCamPreset")
+    end)
+    addAction("World", "Lighting", "Reset custom world settings", "rotate-ccw", "Danger", function()
+      I["WorldCustomLight"] = false
+      I["WorldCustomFog"] = false
+      I["WorldCustomColorGrade"] = false
+      I["WorldCustomSky"] = false
+      I["WorldCloudsEnabled"] = false
+      for _, key in ipairs({ "WorldCustomLight", "WorldCustomFog", "WorldCustomColorGrade", "WorldCustomSky", "WorldCloudsEnabled" }) do
+        local control = controls[key]
+        if control then
+          safeCall(control.Set, control, false, true)
+        end
+      end
+      pcall(W)
+      callGlobal("_fAstApplyWorldCustom", true)
+      callGlobal("_fAstAdapterRefreshLighting")
+    end)
+    addAction("Combat", "Killer Auto-Farm", "Hop to low-population server", "server", "Primary", function()
+      callGlobal("_fAstHopLowPopKiller", function(message)
+        callGlobal("_fAstNotifyToast", tostring(message or ""))
+      end)
+    end)
+
+    local externalStreamSetter = _G["_fAstSetStreamCleanMode"]
+    local streamModeEnabled = _G["_fAstStreamModeActive"] == true
+    local function setStreamCleanMode(enabled, transient)
+      enabled = enabled == true
+      if type(externalStreamSetter) == "function" then
+        safeCall(externalStreamSetter, enabled, transient == true)
+      else
+        _G["_fAstStreamModeActive"] = enabled
+      end
+      if not transient then
+        streamModeEnabled = enabled
+      end
+      if evaWindow and type(evaWindow.SetVisible) == "function" then
+        safeCall(evaWindow.SetVisible, evaWindow, not enabled)
+      end
+    end
+    if type(externalStreamSetter) ~= "function" then
+      _G["_fAstSetStreamCleanMode"] = setStreamCleanMode
+    end
+    addAction("Settings", "Settings & Keybinds", "Toggle stream-clean mode (F4)", "eye-off", "Ghost", function()
+      setStreamCleanMode(not streamModeEnabled, false)
+    end)
+    local inputService = game:GetService("UserInputService")
+    local previousStreamConnection = _G["_fAstEvAStreamInputConnection"]
+    if previousStreamConnection then
+      pcall(function()
+        previousStreamConnection:Disconnect()
+      end)
+    end
+    _G["_fAstEvAStreamInputConnection"] = inputService.InputBegan:Connect(function(input, processed)
+      if not processed and input.KeyCode == Enum.KeyCode.F4 then
+        setStreamCleanMode(not streamModeEnabled, false)
+      end
+    end)
+    addAction("Settings", "Settings & Keybinds", "Take screenshot (hide UI)", "camera", "Primary", function()
+      task.spawn(function()
+        local ok, captureService = pcall(function()
+          return game:GetService("CaptureService")
+        end)
+        if not ok or not captureService or type(captureService.CaptureScreenshot) ~= "function" then
+          return
+        end
+        local wasClean = _G["_fAstStreamModeActive"] == true
+        if not wasClean then
+          setStreamCleanMode(true, true)
+        end
+        local runService = game:GetService("RunService")
+        runService.RenderStepped:Wait()
+        runService.RenderStepped:Wait()
+        pcall(function()
+          captureService:CaptureScreenshot(function(capture)
+            if capture and type(captureService.PromptSaveCapturesToGallery) == "function" then
+              pcall(function()
+                captureService:PromptSaveCapturesToGallery({ capture })
+              end)
+            end
+          end)
+        end)
+        task.wait(0.25)
+        if not wasClean then
+          setStreamCleanMode(false, true)
+        end
+      end)
+    end)
+    addAction("Settings", "Settings & Keybinds", "Unload ViolanceDistrict", "power", "Danger", function()
+      local cleanup = _G["fAstHubCleanup"] or _G["_fAstHubCleanup"]
+      if type(cleanup) == "function" then
+        safeCall(cleanup)
+      else
+        local activeKeys = {}
+        for key, value in pairs(I) do
+          if value == true then
+            I[key] = false
+            table.insert(activeKeys, key)
+          end
+        end
+        for _, key in ipairs(activeKeys) do
+          refreshState(key)
+        end
+        callGlobal("_fAstStopWorldCustom")
+        callGlobal("_fAstClearAuraRings")
+        local skinApi = _G["_fAstSkinChanger"]
+        if skinApi then
+          safeCall(skinApi["reset"])
+        end
+        local avatarApi = _G["_fAstAvatarCopier"]
+        if avatarApi then
+          safeCall(avatarApi["reset"])
+        end
+      end
+      if _G["_fAstEvAStreamInputConnection"] then
+        pcall(function()
+          _G["_fAstEvAStreamInputConnection"]:Disconnect()
+        end)
+        _G["_fAstEvAStreamInputConnection"] = nil
+      end
+      if type(externalStreamSetter) ~= "function" then
+        setStreamCleanMode(false, true)
+        if _G["_fAstSetStreamCleanMode"] == setStreamCleanMode then
+          _G["_fAstSetStreamCleanMode"] = nil
+        end
+      end
+      if evaWindow and type(evaWindow.Destroy) == "function" then
+        safeCall(evaWindow.Destroy, evaWindow)
+      end
+      _G["fAst_EvAWindow"] = nil
+    end, "Click again to unload")
     _G["fAst_EvAWindow"] = evaWindow
     _G["fAst_EvAState"] = I
   end)
