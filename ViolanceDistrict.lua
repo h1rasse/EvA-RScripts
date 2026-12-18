@@ -29105,6 +29105,20 @@ return (function(...)
       if type(ec) == "function" then
         pcall(ec)
       end
+      if key == "KillerESP" or key == "SurvivorESP" then
+        pcall(Bg)
+      elseif
+        key == "GenESP"
+        or key == "HookHatchESP"
+        or key == "HalloweenESP"
+        or key == "PalletESP"
+        or key == "WindowESP"
+        or key == "TrapESP"
+      then
+        pcall(Pg, 0)
+      elseif key == "ZombieESP" or key == "SurvivorItemESP" then
+        pcall(oc, true)
+      end
       if key == "Fullbright" or key == "RemoveFog" or key == "NoBlur" or key:find("World") then
         if type(qF) == "function" then
           pcall(qF)
