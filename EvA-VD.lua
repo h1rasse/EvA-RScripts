@@ -72,6 +72,12 @@ local state = {
     fastUnhook = false,
     instaVault = false,
     pistolAimbot = false,
+    gunTracer = false,
+    gunHitmarker = false,
+    drawFov = false,
+    fovRadius = 120,
+    crosshair = false,
+    attackTargetLock = false,
     fullbright = false,
     noFog = false,
     fovChanged = false,
@@ -397,7 +403,7 @@ table.insert(extraConns, RunService.RenderStepped:Connect(function()
                             end
                         end
                     end
-                elseif state.aimSurvivor and lmbHeld then
+                elseif (state.aimSurvivor or state.attackTargetLock) and lmbHeld then
                     local lhrp = char:FindFirstChild("HumanoidRootPart")
                     if lhrp then
                         local bestDist = math.huge
@@ -429,6 +435,110 @@ table.insert(extraConns, RunService.RenderStepped:Connect(function()
     end
     end
 end))
+local combatFxFolder = Instance.new("Folder")
+combatFxFolder.Name = "EvACombatFX"
+combatFxFolder.Parent = gui
+local hitmarkerLabel = Instance.new("TextLabel")
+hitmarkerLabel.Name = "Hitmarker"
+hitmarkerLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+hitmarkerLabel.Position = UDim2.fromScale(0.5, 0.5)
+hitmarkerLabel.Size = UDim2.fromOffset(120, 60)
+hitmarkerLabel.BackgroundTransparency = 1
+hitmarkerLabel.Text = "✕"
+hitmarkerLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+hitmarkerLabel.TextStrokeTransparency = 0.1
+hitmarkerLabel.TextSize = 42
+hitmarkerLabel.Visible = false
+hitmarkerLabel.Parent = combatFxFolder
+local crosshairLabel = Instance.new("TextLabel")
+crosshairLabel.Name = "Crosshair"
+crosshairLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+crosshairLabel.Position = UDim2.fromScale(0.5, 0.5)
+crosshairLabel.Size = UDim2.fromOffset(40, 40)
+crosshairLabel.BackgroundTransparency = 1
+crosshairLabel.Text = "+"
+crosshairLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+crosshairLabel.TextStrokeTransparency = 0.25
+crosshairLabel.TextSize = 24
+crosshairLabel.Visible = false
+crosshairLabel.Parent = combatFxFolder
+local fovCircle = Instance.new("Frame")
+fovCircle.Name = "FOV"
+fovCircle.AnchorPoint = Vector2.new(0.5, 0.5)
+fovCircle.Position = UDim2.fromScale(0.5, 0.5)
+fovCircle.BackgroundTransparency = 1
+fovCircle.BorderSizePixel = 0
+fovCircle.Visible = false
+fovCircle.Parent = combatFxFolder
+local fovCorner = Instance.new("UICorner")
+fovCorner.CornerRadius = UDim.new(1, 0)
+fovCorner.Parent = fovCircle
+local fovStroke = Instance.new("UIStroke")
+fovStroke.Thickness = 1
+fovStroke.Color = Color3.fromRGB(255, 255, 255)
+fovStroke.Transparency = 0.2
+fovStroke.Parent = fovCircle
+local function showGunHitmarker()
+    if not state.gunHitmarker then return end
+    hitmarkerLabel.Visible = true
+    task.delay(0.16, function() if not state.destroyed then hitmarkerLabel.Visible = false end end)
+end
+local function getCombatTarget(origin, maxDistance)
+    local best, bestDist = nil, maxDistance or 280
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character and isKillerPlayer(plr, plr.Character) then
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            local part = plr.Character:FindFirstChild("Head") or plr.Character:FindFirstChild("HumanoidRootPart")
+            if hum and hum.Health > 0 and part then
+                local d = (part.Position - origin).Magnitude
+                if d < bestDist then best, bestDist = part, d end
+            end
+        end
+    end
+    return best
+end
+local function drawGunTracer(targetPart)
+    if not state.gunTracer or not targetPart then return end
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local startPos = camera.CFrame.Position
+    local endPos = targetPart.Position
+    local a0 = Instance.new("Attachment")
+    local a1 = Instance.new("Attachment")
+    local p0 = Instance.new("Part")
+    local p1 = Instance.new("Part")
+    for _, part in ipairs({p0, p1}) do
+        part.Anchored = true; part.CanCollide = false; part.CanQuery = false; part.CanTouch = false
+        part.Transparency = 1; part.Size = Vector3.new(0.1, 0.1, 0.1); part.Parent = combatFxFolder
+    end
+    p0.CFrame = CFrame.new(startPos); p1.CFrame = CFrame.new(endPos)
+    a0.Parent = p0; a1.Parent = p1
+    local beam = Instance.new("Beam")
+    beam.Attachment0 = a0; beam.Attachment1 = a1
+    beam.FaceCamera = true; beam.Width0 = 0.045; beam.Width1 = 0.015
+    beam.LightEmission = 1; beam.Color = ColorSequence.new(Color3.fromRGB(255, 220, 80))
+    beam.Parent = p0
+    task.delay(0.2, function() pcall(function() p0:Destroy(); p1:Destroy() end) end)
+end
+local combatInputConn = UserInputService.InputBegan:Connect(function(input, processed)
+    if processed or state.destroyed or input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    if not state.pistolAimbot and not state.gunTracer and not state.gunHitmarker then return end
+    local camera = workspace.CurrentCamera
+    local target = camera and getCombatTarget(camera.CFrame.Position, 280)
+    if target then
+        drawGunTracer(target)
+        showGunHitmarker()
+    end
+end)
+table.insert(extraConns, combatInputConn)
+table.insert(extraConns, RunService.RenderStepped:Connect(function()
+    if state.destroyed then return end
+    crosshairLabel.Visible = state.crosshair
+    fovCircle.Visible = state.drawFov
+    local radius = math.clamp(tonumber(state.fovRadius) or 120, 40, 500)
+    fovCircle.Size = UDim2.fromOffset(radius * 2, radius * 2)
+end))
+
 local function isKillerFacingPlayer(killerRoot, myRoot)
     if not state.parryFaceCheck then return true end
     if not killerRoot or not myRoot then return false end
@@ -2264,6 +2374,7 @@ local function unload()
     for obj, enabled in pairs(savedEffectEnabled) do if obj and obj.Parent then obj.Enabled = enabled end end
     local terrain = workspace:FindFirstChildOfClass("Terrain")
     if terrain and savedTerrainDecoration ~= nil then terrain.Decoration = savedTerrainDecoration end
+    pcall(function() combatFxFolder:Destroy() end)
     pcall(function() gui:Destroy() end)
 end
 if getgenv then
@@ -2492,6 +2603,12 @@ CombatTab:AddToggle("Aim Head (Killer)", SyncSavedToggle("Aim Head (Killer)", "a
 CombatTab:AddToggle("Aim Killer", SyncSavedToggle("Aim Killer", "aimKiller", false), function(v) DIST_API.state.aimKiller = v end)
 CombatTab:AddToggle("Aim Survivor", SyncSavedToggle("Aim Survivor", "aimSurvivor", false), function(v) DIST_API.state.aimSurvivor = v end)
 CombatTab:AddToggle("Pistol Aimbot", SyncSavedToggle("Pistol Aimbot", "pistolAimbot", false), function(v) DIST_API.state.pistolAimbot = v end)
+CombatTab:AddToggle("Gun Tracer", SyncSavedToggle("Gun Tracer", "gunTracer", false), function(v) DIST_API.state.gunTracer = v end)
+CombatTab:AddToggle("Gun Hitmarker", SyncSavedToggle("Gun Hitmarker", "gunHitmarker", false), function(v) DIST_API.state.gunHitmarker = v end)
+CombatTab:AddToggle("Attack Target Lock", SyncSavedToggle("Attack Target Lock", "attackTargetLock", false), function(v) DIST_API.state.attackTargetLock = v end)
+CombatTab:AddToggle("Crosshair", SyncSavedToggle("Crosshair", "crosshair", false), function(v) DIST_API.state.crosshair = v end)
+CombatTab:AddToggle("Draw FOV", SyncSavedToggle("Draw FOV", "drawFov", false), function(v) DIST_API.state.drawFov = v end)
+CombatTab:AddSlider("FOV Radius", 40, 500, SyncSavedSlider("FOV Radius", "fovRadius", DIST_API.state.fovRadius), function(v) DIST_API.state.fovRadius = v end)
 CombatTab:AddSection("Twist of Fate V4")
 CombatTab:AddToggle("ToF Silent Aim", SyncSavedToggle("ToF Silent Aim", "tofSilentAim", false), function(v) DIST_API.state.tofSilentAim = v end)
 CombatTab:AddSlider("ToF Prediction", 0, 50, SyncSavedSlider("ToF Prediction", "tofPrediction", DIST_API.state.tofPrediction), function(v) DIST_API.state.tofPrediction = v end)
@@ -2572,6 +2689,12 @@ local HubI18nEnToPt = {
     ["Fast Unhook"] = "Desengate Rápido",
     ["Insta Vault"] = "Pulo Instantâneo",
     ["Pistol Aimbot"] = "Aimbot de Pistola",
+    ["Gun Tracer"] = "Rastro da Arma",
+    ["Gun Hitmarker"] = "Hitmarker da Arma",
+    ["Attack Target Lock"] = "Travar Alvo ao Atacar",
+    ["Crosshair"] = "Mira Central",
+    ["Draw FOV"] = "Mostrar FOV",
+    ["FOV Radius"] = "Raio do FOV",
     ["Auto Parry"] = "Auto Parry",
     ["Parry Distance"] = "Distância do Parry",
     ["Parry Circle"] = "Círculo do Parry",
