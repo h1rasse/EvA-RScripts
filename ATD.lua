@@ -72,13 +72,13 @@ local Settings = {
     -- ===== [AIMBOT] SETTINGS =====
 -- Gun Helpers
 gunAimbot = false,
-gunAimbotMode = "Hold",        -- Hold / Toggle
+gunAimbotMode = "Auto",        -- Auto (tanpa tombol, cocok HP) / Hold / Toggle
 gunAimbotKey = "E",            -- KeyCode name
-gunAimbotFOV = 120,
+gunAimbotFOV = 220,
 gunAimbotSmooth = 0.25,
 gunAimbotPart = "Head",        -- Head / Torso
 gunAimbotTeamCheck = true,
-gunAimbotWallCheck = false,
+gunAimbotWallCheck = true,
 gunAimbotVisibleOnly = true,
 gunAimbotPrediction = 0.12,
 
@@ -846,13 +846,13 @@ do
     -- Tab 4: Aimbot [AIMBOT]
 addSection(aimbotTab, "Gun Helpers")
 addToggle(aimbotTab, "Gun Aimbot", "gunAimbot")
-addCycle(aimbotTab, "Aimbot Mode", "gunAimbotMode", { "Hold", "Toggle" })
+addCycle(aimbotTab, "Aimbot Mode", "gunAimbotMode", { "Auto", "Hold", "Toggle" })
 addCycle(aimbotTab, "Aimbot Key", "gunAimbotKey", { "E", "Q", "R", "F", "G", "V", "C", "X" })
 addStepper(aimbotTab, "Aimbot FOV", "gunAimbotFOV", 40, 400, " px", 10)
 addStepper(aimbotTab, "Aimbot Smooth", "gunAimbotSmooth", 0.05, 1.0, "", 0.05)
 addCycle(aimbotTab, "Aim Part", "gunAimbotPart", { "Head", "Torso" })
 addToggle(aimbotTab, "Team Check", "gunAimbotTeamCheck")
-addToggle(aimbotTab, "Wall Check", "gunAimbotWallCheck")
+addToggle(aimbotTab, "Visible Only", "gunAimbotWallCheck")
 addStepper(aimbotTab, "Prediction", "gunAimbotPrediction", 0, 0.5, "s", 0.02)
 
 addSection(aimbotTab, "Gun Mods")
@@ -3434,16 +3434,53 @@ pcall(function()
         return default
     end
 
+    local blockParams = RaycastParams.new()
+    blockParams.FilterType = Enum.RaycastFilterType.Exclude
+    blockParams.IgnoreWater = true
+
+    -- true kalau ada penghalang nyata antara fromPos dan toPos.
+    -- Part transparan, aksesori, dan karakter pemain lain dilewati (sama seperti vd.lua).
+    local function isBlocked(fromPos, toPos, targetChar)
+        local delta = toPos - fromPos
+        local remain = delta.Magnitude
+        if remain < 0.35 then return false end
+        local dir = delta.Unit
+        local ignore = {}
+        local cam = workspace.CurrentCamera
+        if cam then ignore[#ignore + 1] = cam end
+        if LocalPlayer.Character then ignore[#ignore + 1] = LocalPlayer.Character end
+        blockParams.FilterDescendantsInstances = ignore
+        local origin = fromPos
+        for _ = 1, 10 do
+            if remain <= 0.05 then return false end
+            local ok, hit = pcall(workspace.Blockcast, workspace,
+                CFrame.new(origin, origin + dir), Vector3.new(0.5, 0.5, 0.5), dir * remain, blockParams)
+            if not ok then
+                hit = workspace:Raycast(origin, dir * remain, blockParams)
+            end
+            if not hit or not hit.Instance then return false end
+            local inst = hit.Instance
+            if targetChar and inst:IsDescendantOf(targetChar) then return false end
+            local model = inst:FindFirstAncestorOfClass("Model")
+            local isPlayerChar = model ~= nil and Players:GetPlayerFromCharacter(model) ~= nil
+            local accessory = inst:FindFirstAncestorWhichIsA("Accessory")
+            local ghost = (not inst:IsA("Terrain")) and inst:IsA("BasePart")
+                and inst.Transparency > 0.01 and inst.Name ~= "HumanoidRootPart"
+            if isPlayerChar or accessory or ghost then
+                ignore[#ignore + 1] = (isPlayerChar and model) or accessory or inst
+                blockParams.FilterDescendantsInstances = ignore
+                remain = remain - hit.Distance
+                origin = hit.Position + dir * 0.015
+            else
+                return true
+            end
+        end
+        return false
+    end
+
     local function hasLineOfSight(fromPos, targetPart)
         if not targetPart or not targetPart.Parent then return false end
-        local ignore = {}
-        for _, p in ipairs(Players:GetPlayers()) do
-            if p.Character then table.insert(ignore, p.Character) end
-        end
-        local cam = workspace.CurrentCamera
-        if cam then table.insert(ignore, cam) end
-        losParams.FilterDescendantsInstances = ignore
-        return workspace:Raycast(fromPos, targetPart.Position - fromPos, losParams) == nil
+        return not isBlocked(fromPos, targetPart.Position, targetPart:FindFirstAncestorOfClass("Model"))
     end
 
     -- want: "killer" | "survivor" | "auto" (gun: opposite role of the local player)
@@ -3558,7 +3595,143 @@ pcall(function()
             vel = Vector3.new(vel.X, 0, vel.Z)
         end
         local dir = solveProjectile(origin, tgt.part.Position, vel, speed, gravity)
+        if not dir then return nil end
+        local cam = workspace.CurrentCamera
+        -- sama seperti vd.lua: abaikan target yang jauh di belakang kamera
+        if cam and dir:Dot(cam.CFrame.LookVector) <= -0.25 then return nil end
         return dir, tgt
+    end
+
+    -- =================================================================
+    -- Gun aimbot (Twist of Fate): menulis ulang arah tembakan, bukan kamera.
+    -- Port dari vd.lua (aimDirection hook), aktif otomatis tanpa tombol.
+    -- =================================================================
+    local function getPingSeconds()
+        local ok, v = pcall(function()
+            return game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue()
+        end)
+        if ok and type(v) == "number" and v == v then
+            return math.clamp(v / 1000, 0.02, 0.35)
+        end
+        return 0.06
+    end
+
+    local function gunOrigins(char, root)
+        local eye = root.Position + Vector3.new(0, 1.373, 0)
+        local muzzle = (root.CFrame * CFrame.new(0.7, 1.373, -2.5)).Position
+        local d = muzzle - eye
+        if d.Magnitude > 0 then
+            local p = RaycastParams.new()
+            p.FilterType = Enum.RaycastFilterType.Exclude
+            p.FilterDescendantsInstances = { char }
+            p.IgnoreWater = true
+            local ok, hit = pcall(workspace.Blockcast, workspace,
+                CFrame.new(eye, muzzle), Vector3.new(0.5, 0.5, 0.5), d, p)
+            if ok and hit then
+                muzzle = hit.Position - d.Unit * 0.5
+            end
+        end
+        return eye, muzzle
+    end
+
+    local function pickGunTarget(eye, muzzle)
+        local cam = workspace.CurrentCamera
+        if not cam then return nil end
+        local look = cam.CFrame.LookVector
+        local vp = cam.ViewportSize
+        local center = Vector2.new(vp.X / 2, vp.Y / 2)
+        local fovPx = Settings.gunAimbotFOV or 220
+        local needVisible = Settings.gunAimbotWallCheck
+        local preferHead = Settings.gunAimbotPart ~= "Torso"
+        local bestScore = math.huge
+        local bestChar, bestPart, bestPos, bestCenter
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+            local tc = plr.Character
+            if plr ~= LocalPlayer and tc and isTargetable(plr, tc, "auto")
+                and tc:GetAttribute("Knocked") ~= true then
+                local torso = tc:FindFirstChild("UpperTorso") or tc:FindFirstChild("Torso")
+                local head = tc:FindFirstChild("Head")
+                local hrp = tc:FindFirstChild("HumanoidRootPart")
+                local cands = {}
+                if preferHead then
+                    if head then cands[#cands + 1] = { head, head.Position, 0, true } end
+                    if torso then cands[#cands + 1] = { torso, torso.Position + Vector3.new(0, 0.15, 0), 1, true } end
+                    if hrp then cands[#cands + 1] = { hrp, hrp.Position + Vector3.new(0, 0.1, 0), 2, true } end
+                else
+                    if torso then cands[#cands + 1] = { torso, torso.Position + Vector3.new(0, 0.15, 0), 0, true } end
+                    if hrp then cands[#cands + 1] = { hrp, hrp.Position + Vector3.new(0, 0.1, 0), 1, true } end
+                    if head then cands[#cands + 1] = { head, head.Position, 2, true } end
+                end
+                if torso then
+                    cands[#cands + 1] = { torso, (torso.CFrame * CFrame.new(0.45, 0.2, 0)).Position, 5, false }
+                    cands[#cands + 1] = { torso, (torso.CFrame * CFrame.new(-0.45, 0.2, 0)).Position, 5, false }
+                end
+                for _, n in ipairs({ "Right Arm", "RightUpperArm", "Left Arm", "LeftUpperArm" }) do
+                    local p = tc:FindFirstChild(n)
+                    if p then cands[#cands + 1] = { p, p.Position, 9, false } end
+                end
+                for _, n in ipairs({ "Right Leg", "RightUpperLeg", "Left Leg", "LeftUpperLeg" }) do
+                    local p = tc:FindFirstChild(n)
+                    if p then cands[#cands + 1] = { p, p.Position, 11, false } end
+                end
+
+                local stunned = (tc:GetAttribute("IsStunned") == true) and 40 or 0
+                for _, c in ipairs(cands) do
+                    local part, pos, bonus, isCenter = c[1], c[2], c[3], c[4]
+                    local dist = (pos - muzzle).Magnitude
+                    if dist <= 280 and dist > 0.1 then
+                        local screen, on = cam:WorldToViewportPoint(pos)
+                        local inFov = on and screen.Z > 0
+                            and (Vector2.new(screen.X, screen.Y) - center).Magnitude <= fovPx
+                        if inFov then
+                            local from = (dist < 0.85) and eye or muzzle
+                            if (not needVisible) or (not isBlocked(from, pos, tc)) then
+                                local score = (dist - look:Dot((pos - from).Unit) * 28) + bonus + stunned
+                                if score < bestScore then
+                                    bestScore = score
+                                    bestChar, bestPart, bestPos, bestCenter = tc, part, pos, isCenter
+                                end
+                                if isCenter then break end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return bestChar, bestPart, bestPos, bestCenter
+    end
+
+    local function computeGunAim()
+        if not Settings.gunAimbot then return nil end
+        local char = LocalPlayer.Character
+        local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
+        if not root then return nil end
+        local eye, muzzle = gunOrigins(char, root)
+        local tchar, part, pos, isCenter = pickGunTarget(eye, muzzle)
+        if not (tchar and part and pos) then return nil end
+
+        local from = ((pos - muzzle).Magnitude < 0.85) and eye or muzzle
+        local hum = tchar:FindFirstChildOfClass("Humanoid")
+        local vel = part.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+        if vel.Magnitude < 0.8 and hum and hum.MoveDirection.Magnitude > 0.05 then
+            vel = hum.MoveDirection * (hum.WalkSpeed or 18)
+        end
+        local flat = Vector3.new(vel.X, vel.Y * 0.2, vel.Z)
+        local dist = (pos - from).Magnitude
+        if isCenter and flat.Magnitude > 1 and flat.Magnitude < 48 and dist > 3 then
+            local lead = math.clamp(getPingSeconds() * 0.5 + (Settings.gunAimbotPrediction or 0) * 0.5, 0, 0.2)
+            local off = flat * lead
+            if off.Magnitude > 2.6 then off = off.Unit * 2.6 end
+            local predicted = pos + off
+            if (not Settings.gunAimbotWallCheck) or (not isBlocked(from, predicted, tchar)) then
+                pos = predicted
+            end
+        end
+        local dir = pos - from
+        if dir.Magnitude < 0.2 then dir = pos - eye end
+        if dir.Magnitude > 0.05 then return dir.Unit end
+        return nil
     end
 
     -- Tracer
@@ -3738,7 +3911,7 @@ pcall(function()
         end
 
         if name == "Spearthrow" then
-            if not (Settings.veilSpearAimbot and Settings.veilSpearSilent) then return end
+            if not Settings.veilSpearSilent then return end
             local fov = math.max(Settings.veilSpearFOV or 140, 320)
             local a = args[1]
             if type(a) == "table" and typeof(a.Direction) == "Vector3" then
@@ -3747,7 +3920,7 @@ pcall(function()
                 if type(a.ReleasedAt) == "number" and spearChargeStart > 0 then
                     charge = math.clamp(a.ReleasedAt - spearChargeStart, 0.7, 7)
                 end
-                local speed = math.clamp(charge * 165, 66, 165)
+                local speed = math.clamp(charge * 165, 1, 165)
                 local dir = computeAbilityDir(fov, origin, speed, GRAVITY_PROJ, "survivor")
                 if dir then a.Direction = dir end
             elseif typeof(a) == "Vector3" then
@@ -3796,42 +3969,109 @@ pcall(function()
 
     -- Install the __namecall hook once (re-executing the script only swaps the handler)
     local hookInstalled = false
+    local hookMethod = "none"
     do
         GENV.EVA_HandleRemote = handleRemote
-        if GENV.EVA_NcHooked then
-            hookInstalled = true
-        elseif type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-            local WATCH = {
-                Spearthrow = true, SpearState = true, ThrowFlask = true,
-                ChainThrow = true, Fire = true, AimHold = true,
-            }
-            local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
-            local oldNc
-            local ok = pcall(function()
-                oldNc = hookmetamethod(game, "__namecall", wrap(function(self, ...)
-                    if getnamecallmethod() == "FireServer"
-                        and not (type(checkcaller) == "function" and checkcaller())
-                        and typeof(self) == "Instance"
-                        and self.ClassName == "RemoteEvent"
-                        and WATCH[self.Name] then
-                        local handler = GENV.EVA_HandleRemote
-                        if handler then
-                            local cnt = select("#", ...)
-                            local args = { ... }
-                            pcall(handler, self, args)
-                            cnt = math.max(cnt, args.n or 0)
-                            return oldNc(self, table.unpack(args, 1, cnt))
-                        end
+        local WATCH = {
+            Spearthrow = true, SpearState = true, ThrowFlask = true,
+            ChainThrow = true, Fire = true, AimHold = true,
+        }
+        local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+
+        local function buildNamecall(ref)
+            return function(self, ...)
+                if getnamecallmethod() == "FireServer"
+                    and not (type(checkcaller) == "function" and checkcaller())
+                    and typeof(self) == "Instance"
+                    and self.ClassName == "RemoteEvent"
+                    and WATCH[self.Name] then
+                    local handler = GENV.EVA_HandleRemote
+                    if handler then
+                        local cnt = select("#", ...)
+                        local args = { ... }
+                        pcall(handler, self, args)
+                        cnt = math.max(cnt, args.n or 0)
+                        return ref.fn(self, table.unpack(args, 1, cnt))
                     end
-                    return oldNc(self, ...)
-                end))
-            end)
-            if ok and oldNc then
-                GENV.EVA_NcHooked = true
-                hookInstalled = true
+                end
+                return ref.fn(self, ...)
             end
         end
+
+        if GENV.EVA_NcHooked then
+            hookInstalled = true
+            hookMethod = "sudah terpasang"
+        else
+            if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+                local ref = {}
+                local ok = pcall(function()
+                    ref.fn = hookmetamethod(game, "__namecall", wrap(buildNamecall(ref)))
+                end)
+                if ok and ref.fn then
+                    hookInstalled = true
+                    hookMethod = "hookmetamethod"
+                end
+            end
+            if (not hookInstalled) and type(getrawmetatable) == "function"
+                and type(setreadonly) == "function" and type(getnamecallmethod) == "function" then
+                local ref = {}
+                local ok = pcall(function()
+                    local mt = getrawmetatable(game)
+                    ref.fn = mt.__namecall
+                    setreadonly(mt, false)
+                    mt.__namecall = wrap(buildNamecall(ref))
+                    setreadonly(mt, true)
+                end)
+                if ok and ref.fn then
+                    hookInstalled = true
+                    hookMethod = "getrawmetatable"
+                end
+            end
+            if hookInstalled then GENV.EVA_NcHooked = true end
+        end
     end
+
+    -- Hook modul Twist of Fate: tulis ulang arah tembakan (seperti vd.lua)
+    local tofHooked = false
+    local function ensureTofHook()
+        if tofHooked then return true end
+        pcall(function()
+            local modules = ReplicatedStorage:FindFirstChild("Modules")
+            local items = modules and modules:FindFirstChild("Items")
+            local tof = items and items:FindFirstChild("TwistOfFate")
+            local fx = tof and tof:FindFirstChild("TwistoffateEffects")
+            if not fx then return end
+            local m = require(fx)
+            if type(m) ~= "table" or type(m.aimDirection) ~= "function" then return end
+            m._evaOrigAimDir = m._evaOrigAimDir or m.aimDirection
+            local orig = m._evaOrigAimDir
+            m.aimDirection = function(char, a, ...)
+                local result = orig(char, a, ...)
+                if char == LocalPlayer.Character then
+                    local handler = GENV.EVA_GunAimHandler
+                    if handler then
+                        local ok, dir = pcall(handler)
+                        if ok and typeof(dir) == "Vector3" and dir.Magnitude > 0.01 and dir == dir then
+                            return dir
+                        end
+                    end
+                end
+                return result
+            end
+            tofHooked = true
+        end)
+        return tofHooked
+    end
+
+    task.spawn(function()
+        local tries = 0
+        while not App.destroyed and not ensureTofHook() do
+            tries = tries + 1
+            task.wait(tries < 15 and 1 or 5)
+        end
+        print(string.format("[EVA Aimbot] namecall hook: %s | Twist of Fate aim hook: %s",
+            hookMethod, tofHooked and "aktif" or "tidak ditemukan"))
+    end)
 
     -- Input: toggle key + grab window
     track(UIS.InputBegan:Connect(function(input, gp)
@@ -3856,8 +4096,15 @@ pcall(function()
     end))
 
     local function isAimKeyDown()
+        if Settings.gunAimbotMode == "Auto" then return false end
         if Settings.gunAimbotMode == "Toggle" then return AimState.toggled end
         return UIS:IsKeyDown(getKey(Settings.gunAimbotKey, Enum.KeyCode.E))
+    end
+
+    -- Arah tembakan: Auto = selalu, Hold/Toggle = hanya saat tombol aktif
+    GENV.EVA_GunAimHandler = function()
+        if Settings.gunAimbotMode ~= "Auto" and not isAimKeyDown() then return nil end
+        return computeGunAim()
     end
 
     local function gunAimActive(char)
@@ -3889,16 +4136,19 @@ pcall(function()
         local hrp = char:FindFirstChild("HumanoidRootPart")
 
         -- Gun (Twist of Fate)
-        if Settings.gunAimbot and gunAimActive(char) then
+        -- Kamera hanya dipakai kalau hook arah tembakan tidak ada (cadangan) atau mode Hold/Toggle
+        local camAim = Settings.gunAimbot and gunAimActive(char)
+            and (tofHooked == false or Settings.gunAimbotMode ~= "Auto")
+        if camAim then
             local target = findBestTarget(
-                Settings.gunAimbotFOV, Settings.gunAimbotPart, Settings.gunAimbotVisibleOnly, "auto")
+                Settings.gunAimbotFOV, Settings.gunAimbotPart, Settings.gunAimbotWallCheck, "auto")
             if target then
                 aimAt(predictPosition(target.part, Settings.gunAimbotPrediction), Settings.gunAimbotSmooth)
             end
         end
 
         -- Camera assist for throwables (silent mode uses the remote rewrite instead)
-        if Settings.veilSpearAimbot and (not Settings.veilSpearSilent or not hookInstalled)
+        if Settings.veilSpearAimbot and not (Settings.veilSpearSilent and hookInstalled)
             and UIS:IsKeyDown(getKey(Settings.veilSpearKey, Enum.KeyCode.R)) then
             assistProjectile(Settings.veilSpearFOV, Settings.veilSpearSmooth, 165, GRAVITY_PROJ)
         end
@@ -4008,6 +4258,7 @@ pcall(function()
         pcall(function() RunService:UnbindFromRenderStep("EVA_NoRecoilGuard") end)
         pcall(stopStalk)
         if GENV.EVA_HandleRemote == handleRemote then GENV.EVA_HandleRemote = nil end
+        GENV.EVA_GunAimHandler = nil
     end)
 
     -- Cleanup
