@@ -868,7 +868,7 @@ addToggle(aimbotTab, "Chain Aimbot", "butcherChainAimbot")
 addCycle(aimbotTab, "Chain Key", "butcherChainKey", { "G", "E", "Q", "R", "F" })
 addStepper(aimbotTab, "Chain FOV", "butcherChainFOV", 60, 400, " px", 10)
 addStepper(aimbotTab, "Chain Smooth", "butcherChainSmooth", 0.05, 1.0, "", 0.05)
-addStepper(aimbotTab, "Chain Predict", "butcherChainPrediction", 0, 0.5,
+addStepper(aimbotTab, "Chain Predict", "butcherChainPrediction", 0, 0.5, "s", 0.02)
 
     selectTab(combatTab)
 
