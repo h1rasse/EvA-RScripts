@@ -49,6 +49,13 @@ local state = {
     showHooks = false,
     showZombies = false,
     showTraps = false,
+    showItems = false,
+    showHatches = false,
+    showPumpkins = false,
+    wallXray = false,
+    noBlur = false,
+    noScreenFx = false,
+    removeGrass = false,
     showExitProg = false,
     autoSkillCheck = false,
     autoSkillCheckMode = "Great",
@@ -1090,6 +1097,136 @@ local connLoop = RunService.Heartbeat:Connect(function()
         for ex, _ in pairs(exitHls) do clearExitVisuals(ex) end
     end
 end)
+local extraVisualHls = {}
+local itemBillboards = {}
+local savedXrayTransparency = setmetatable({}, { __mode = "k" })
+local savedEffectEnabled = setmetatable({}, { __mode = "k" })
+local savedTerrainDecoration = nil
+local lastExtraVisualScan = 0
+local function getOrCreateExtraHighlight(obj, color, name)
+    if not obj or not obj.Parent then return nil end
+    local h = extraVisualHls[obj]
+    if not h or h.Parent ~= espFolder then
+        if h then pcall(function() h:Destroy() end) end
+        h = Instance.new("Highlight")
+        h.Name = name or "EvAExtraESP"
+        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.FillTransparency = 0.55
+        h.OutlineTransparency = 0.05
+        h.Parent = espFolder
+        extraVisualHls[obj] = h
+    end
+    h.Adornee = obj:IsA("Model") or obj:IsA("BasePart") and obj or obj:FindFirstAncestorOfClass("Model")
+    h.FillColor = color
+    h.OutlineColor = color
+    h.Enabled = true
+    return h
+end
+local function isWorldObject(obj)
+    return obj and obj.Parent and not obj:IsDescendantOf(gui) and not obj:IsDescendantOf(espFolder)
+end
+local function refreshExtraVisuals()
+    local seen = {}
+    local function addTagged(tags, enabled, color, name)
+        if not enabled then return end
+        for _, tag in ipairs(tags) do
+            for _, obj in ipairs(CollectionService:GetTagged(tag)) do
+                if isWorldObject(obj) then
+                    seen[obj] = true
+                    getOrCreateExtraHighlight(obj, color, name)
+                end
+            end
+        end
+    end
+    addTagged({"049-2", "Zombie", "zombie"}, state.showZombies, state.zombieColor, "EvAZombieESP")
+    addTagged({"pumpkin", "Pumpkin"}, state.showPumpkins, Color3.fromRGB(255, 150, 30), "EvAPumpkinESP")
+    addTagged({"Hatch", "hatch"}, state.showHatches, Color3.fromRGB(185, 105, 255), "EvAHatchESP")
+    addTagged({"HookPoint", "Spike"}, state.showHatches, state.hookColor, "EvAHookESP")
+    for obj, h in pairs(extraVisualHls) do
+        if not seen[obj] then h.Enabled = false end
+    end
+    if state.showItems then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character and not isKillerPlayer(plr, plr.Character) then
+                local head = plr.Character:FindFirstChild("Head") or plr.Character:FindFirstChild("HumanoidRootPart")
+                local item = tostring(plr:GetAttribute("EquippedItem") or "")
+                local guiItem = itemBillboards[plr]
+                if item ~= "" and head then
+                    if not guiItem or guiItem.Parent ~= espFolder then
+                        guiItem = Instance.new("BillboardGui")
+                        guiItem.Name = "EvAItemESP_" .. plr.Name
+                        guiItem.Size = UDim2.fromOffset(130, 22)
+                        guiItem.StudsOffset = Vector3.new(0, 3.2, 0)
+                        guiItem.AlwaysOnTop = true
+                        guiItem.Parent = espFolder
+                        local label = Instance.new("TextLabel")
+                        label.Name = "Item"
+                        label.Size = UDim2.fromScale(1, 1)
+                        label.BackgroundTransparency = 1
+                        label.Font = Enum.Font.GothamBold
+                        label.TextSize = 11
+                        label.TextStrokeTransparency = 0.25
+                        label.TextColor3 = Color3.fromRGB(255, 235, 120)
+                        label.Parent = guiItem
+                        itemBillboards[plr] = guiItem
+                    end
+                    guiItem.Adornee = head
+                    guiItem.Item.Text = plr.DisplayName .. " | " .. item
+                    guiItem.Enabled = true
+                elseif guiItem then guiItem.Enabled = false end
+            end
+        end
+    else
+        for _, b in pairs(itemBillboards) do b.Enabled = false end
+    end
+end
+local function applyExtraWorldVisuals()
+    local lighting = game:GetService("Lighting")
+    if state.noBlur or state.noScreenFx then
+        for _, obj in ipairs(lighting:GetDescendants()) do
+            if obj:IsA("BlurEffect") or obj:IsA("DepthOfFieldEffect") or (state.noScreenFx and (obj:IsA("BloomEffect") or obj:IsA("SunRaysEffect") or obj:IsA("ColorCorrectionEffect"))) then
+                if savedEffectEnabled[obj] == nil then savedEffectEnabled[obj] = obj.Enabled end
+                obj.Enabled = false
+            end
+        end
+    else
+        for obj, enabled in pairs(savedEffectEnabled) do if obj and obj.Parent then obj.Enabled = enabled end end
+        table.clear(savedEffectEnabled)
+    end
+    local terrain = workspace:FindFirstChildOfClass("Terrain")
+    if terrain then
+        if savedTerrainDecoration == nil then savedTerrainDecoration = terrain.Decoration end
+        if state.removeGrass then terrain.Decoration = false elseif savedTerrainDecoration ~= nil then terrain.Decoration = savedTerrainDecoration end
+    end
+    if state.wallXray then
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if root then
+            local params = OverlapParams.new()
+            params.FilterType = Enum.RaycastFilterType.Exclude
+            params.FilterDescendantsInstances = {char, gui, espFolder}
+            for _, part in ipairs(workspace:GetPartBoundsInRadius(root.Position, 12, params)) do
+                if part:IsA("BasePart") and part.Transparency < 0.95 and not part:IsDescendantOf(char) then
+                    if savedXrayTransparency[part] == nil then savedXrayTransparency[part] = part.LocalTransparencyModifier end
+                    part.LocalTransparencyModifier = math.max(part.LocalTransparencyModifier, 0.72)
+                end
+            end
+        end
+    else
+        for part, transparency in pairs(savedXrayTransparency) do if part and part.Parent then part.LocalTransparencyModifier = transparency end end
+        table.clear(savedXrayTransparency)
+    end
+end
+local extraVisualConn = RunService.Heartbeat:Connect(function()
+    if state.destroyed then return end
+    if tick() - lastExtraVisualScan >= 0.35 then
+        lastExtraVisualScan = tick()
+        pcall(refreshExtraVisuals)
+    end
+    pcall(applyExtraWorldVisuals)
+end)
+table.insert(extraConns, extraVisualConn)
+
 local connLeave = Players.PlayerRemoving:Connect(clearPlayerVisuals)
 local okKB, KeybindsConfig = pcall(function()
     return require(game:GetService("ReplicatedStorage"):WaitForChild("Modules"):WaitForChild("Survivors"):WaitForChild("KeybindsConfig"))
@@ -2121,6 +2258,12 @@ local function unload()
     for hk, _ in pairs(hookHls) do clearHookVisuals(hk) end
     for z, _ in pairs(zombieHls) do clearZombieVisuals(z) end
     for tr, _ in pairs(trapHls) do clearTrapVisuals(tr) end
+    for obj, h in pairs(extraVisualHls) do pcall(function() h:Destroy() end) end
+    for _, b in pairs(itemBillboards) do pcall(function() b:Destroy() end) end
+    for part, transparency in pairs(savedXrayTransparency) do if part and part.Parent then part.LocalTransparencyModifier = transparency end end
+    for obj, enabled in pairs(savedEffectEnabled) do if obj and obj.Parent then obj.Enabled = enabled end end
+    local terrain = workspace:FindFirstChildOfClass("Terrain")
+    if terrain and savedTerrainDecoration ~= nil then terrain.Decoration = savedTerrainDecoration end
     pcall(function() gui:Destroy() end)
 end
 if getgenv then
@@ -2296,6 +2439,13 @@ VisualsTab:AddToggleWithColor("Pallet Aura", SyncSavedToggle("Pallet Aura", "sho
 VisualsTab:AddToggleWithColor("Exit Aura", SyncSavedToggle("Exit Aura", "showExits", false), SyncSavedColor("Exit Aura", "exitColor", DIST_API.state.exitColor), function(v) DIST_API.state.showExits = v end, function(c) DIST_API.state.exitColor = c end)
 VisualsTab:AddToggleWithColor("Hook Aura", SyncSavedToggle("Hook Aura", "showHooks", false), SyncSavedColor("Hook Aura", "hookColor", DIST_API.state.hookColor), function(v) DIST_API.state.showHooks = v end, function(c) DIST_API.state.hookColor = c end)
 VisualsTab:AddToggleWithColor("Trap Aura", SyncSavedToggle("Trap Aura", "showTraps", false), SyncSavedColor("Trap Aura", "trapColor", DIST_API.state.trapColor), function(v) DIST_API.state.showTraps = v end, function(c) DIST_API.state.trapColor = c end)
+VisualsTab:AddToggle("Survivor Item ESP", SyncSavedToggle("Survivor Item ESP", "showItems", false), function(v) DIST_API.state.showItems = v end)
+VisualsTab:AddToggle("Hook/Hatch ESP", SyncSavedToggle("Hook/Hatch ESP", "showHatches", false), function(v) DIST_API.state.showHatches = v end)
+VisualsTab:AddToggle("Halloween/Pumpkin ESP", SyncSavedToggle("Halloween/Pumpkin ESP", "showPumpkins", false), function(v) DIST_API.state.showPumpkins = v end)
+VisualsTab:AddToggle("Wall Xray", SyncSavedToggle("Wall Xray", "wallXray", false), function(v) DIST_API.state.wallXray = v end)
+VisualsTab:AddToggle("No Blur", SyncSavedToggle("No Blur", "noBlur", false), function(v) DIST_API.state.noBlur = v end)
+VisualsTab:AddToggle("No Screen FX", SyncSavedToggle("No Screen FX", "noScreenFx", false), function(v) DIST_API.state.noScreenFx = v end)
+VisualsTab:AddToggle("Remove Grass", SyncSavedToggle("Remove Grass", "removeGrass", false), function(v) DIST_API.state.removeGrass = v end)
 VisualsTab:AddSection("Map")
 VisualsTab:AddToggle("Fullbright", SyncSavedToggle("Fullbright", "fullbright", false), function(v) DIST_API.state.fullbright = v; if not v and not DIST_API.state.noFog and DIST_API.restoreLighting then pcall(DIST_API.restoreLighting) end end)
 VisualsTab:AddToggle("No Fog", SyncSavedToggle("No Fog", "noFog", false), function(v) DIST_API.state.noFog = v; if not v and not DIST_API.state.fullbright and DIST_API.restoreLighting then pcall(DIST_API.restoreLighting) end end)
@@ -2400,6 +2550,13 @@ local HubI18nEnToPt = {
     ["Exit Aura"] = "Aura das Saídas",
     ["Hook Aura"] = "Aura dos Ganchos",
     ["Trap Aura"] = "Aura das Armadilhas",
+    ["Survivor Item ESP"] = "ESP dos Itens",
+    ["Hook/Hatch ESP"] = "ESP de Ganchos e Hatches",
+    ["Halloween/Pumpkin ESP"] = "ESP de Abóboras",
+    ["Wall Xray"] = "Xray de Paredes",
+    ["No Blur"] = "Remover Blur",
+    ["No Screen FX"] = "Remover Efeitos da Tela",
+    ["Remove Grass"] = "Remover Grama",
     ["Auto Skill Check"] = "Auto Skill Check",
     ["Auto Skill Check Mode"] = "Modo do Auto Skill Check",
     ["Auto Trap Skill Check"] = "Auto Skill Check da Trap",
