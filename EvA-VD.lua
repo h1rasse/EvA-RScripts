@@ -53,6 +53,16 @@ local state = {
     autoSkillCheck = false,
     autoSkillCheckMode = "Great",
     autoTrapSkillCheck = false,
+    autoBearTrapEscape = false,
+    autoContinuousRepair = false,
+    autoSprint = false,
+    fastVault = false,
+    fastVaultSpeed = 125,
+    fastPalletDrop = false,
+    fastPalletDropSpeed = 125,
+    fastPalletSlide = false,
+    fastPalletSlideSpeed = 125,
+    fastUnhook = false,
     instaVault = false,
     pistolAimbot = false,
     fullbright = false,
@@ -192,10 +202,92 @@ task.spawn(function()
         end
     end
 end)
+local savedSprintSpeed = setmetatable({}, { __mode = "k" })
+local savedClickHold = nil
+local repairApplied = false
+local lastTrapEscape = 0
+local function setContinuousRepair(enabled, character)
+    character = character or LocalPlayer.Character
+    if not character then return end
+    if savedClickHold == nil then savedClickHold = LocalPlayer:GetAttribute("clickhold") end
+    if enabled and not repairApplied then
+        repairApplied = true
+        pcall(function() LocalPlayer:SetAttribute("clickhold", true) end)
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        local options = remotes and remotes:FindFirstChild("Options")
+        local change = options and options:FindFirstChild("changeoption")
+        if change and change:IsA("RemoteEvent") then pcall(function() change:FireServer("clickhold", true) end) end
+    elseif savedClickHold ~= nil then
+        local old = savedClickHold
+        pcall(function() LocalPlayer:SetAttribute("clickhold", old) end)
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        local options = remotes and remotes:FindFirstChild("Options")
+        local change = options and options:FindFirstChild("changeoption")
+        if change and change:IsA("RemoteEvent") then pcall(function() change:FireServer("clickhold", old) end) end
+        savedClickHold = nil
+        repairApplied = false
+    end
+end
+local function tryEscapeBearTrap(character)
+    if not state.autoBearTrapEscape or not character or character:GetAttribute("Trapped") ~= true then return end
+    if tick() - lastTrapEscape < 0.45 then return end
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return end
+    local prompt = pg:FindFirstChild("beartrapfreeyourself", true)
+    if prompt and prompt:IsA("GuiButton") and prompt.Visible then
+        lastTrapEscape = tick()
+        pcall(function() prompt:Activate() end)
+        if typeof(firesignal) == "function" then pcall(function() firesignal(prompt.MouseButton1Click) end) end
+        return
+    end
+    local keyName = tostring(LocalPlayer:GetAttribute("kb_interact") or "MouseButton1")
+    lastTrapEscape = tick()
+    pcall(function()
+        if keyName == "MouseButton2" then
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 1, true, game, 1)
+            task.delay(0.05, function() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 1, false, game, 1) end) end)
+        elseif keyName == "MouseButton1" then
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+            task.delay(0.05, function() pcall(function() VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1) end) end)
+        elseif Enum.KeyCode[keyName] then
+            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode[keyName], false, game)
+            task.delay(0.05, function() pcall(function() VirtualInputManager:SendKeyEvent(false, Enum.KeyCode[keyName], false, game) end) end)
+        end
+    end)
+end
+local function adjustActionTracks(character)
+    local hum = character and character:FindFirstChildOfClass("Humanoid")
+    local animator = hum and hum:FindFirstChildOfClass("Animator")
+    if not animator then return end
+    for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+        local name = string.lower(tostring(track.Name or "") .. " " .. tostring(track.Animation and track.Animation.Name or ""))
+        if state.fastVault and (name:find("vault") or name:find("window")) then
+            pcall(function() track:AdjustSpeed(math.clamp((tonumber(state.fastVaultSpeed) or 125) / 100, 1, 2.15)) end)
+        elseif state.fastPalletDrop and name:find("pallet") and (name:find("drop") or name:find("slam")) then
+            pcall(function() track:AdjustSpeed(math.clamp((tonumber(state.fastPalletDropSpeed) or 125) / 100, 1, 2.5)) end)
+        elseif state.fastPalletSlide and (name:find("slide") or name:find("running")) then
+            pcall(function() track:AdjustSpeed(math.clamp((tonumber(state.fastPalletSlideSpeed) or 125) / 100, 1, 2.15)) end)
+        elseif state.fastUnhook and (name:find("unhook") or name:find("rescue") or name:find("save")) then
+            pcall(function() track:AdjustSpeed(2.0) end)
+        end
+    end
+end
+
 table.insert(extraConns, RunService.RenderStepped:Connect(function()
     if state.destroyed then return end
     local char = LocalPlayer.Character
     if char then
+        if state.autoContinuousRepair then setContinuousRepair(true, char) elseif savedClickHold ~= nil then setContinuousRepair(false, char) end
+        tryEscapeBearTrap(char)
+        adjustActionTracks(char)
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if state.autoSprint and hum and hum.Health > 0 and hum.MoveDirection.Magnitude > 0.05 and char:GetAttribute("Crouching") ~= true and char:GetAttribute("Aiming") ~= true then
+            if savedSprintSpeed[hum] == nil then savedSprintSpeed[hum] = hum.WalkSpeed end
+            hum.WalkSpeed = math.max(savedSprintSpeed[hum], tonumber(char:GetAttribute("SprintSpeed")) or 16) * 1.18
+        elseif hum and savedSprintSpeed[hum] ~= nil then
+            hum.WalkSpeed = savedSprintSpeed[hum]
+            savedSprintSpeed[hum] = nil
+        end
         if state.antiKnock then
             local hum = char:FindFirstChildOfClass("Humanoid")
             if hum and hum.Health < 100 then
@@ -2004,6 +2096,9 @@ local function unload()
     state.destroyed = true
     pcall(setInvisDive, false)
     pcall(setInvisFlow, false)
+    pcall(function() setContinuousRepair(false, LocalPlayer.Character) end)
+    for hum, speed in pairs(savedSprintSpeed) do pcall(function() hum.WalkSpeed = speed end) end
+    table.clear(savedSprintSpeed)
     pcall(setNoWindowBlocked, false)
     pcall(restoreLighting, true)
     pcall(function() if workspace.CurrentCamera and defaultFov then workspace.CurrentCamera.FieldOfView = defaultFov end end)
@@ -2219,6 +2314,16 @@ HelpersTab:AddDropdown("Auto Skill Check Mode", {"Great", "Good", "Legit"}, save
     SaveVal("dropdown:Auto Skill Check Mode", mode)
 end)
 HelpersTab:AddToggle("Auto Trap Skill Check", SyncSavedToggle("Auto Trap Skill Check", "autoTrapSkillCheck", false), function(v) DIST_API.state.autoTrapSkillCheck = v end)
+HelpersTab:AddToggle("Auto Bear Trap Escape", SyncSavedToggle("Auto Bear Trap Escape", "autoBearTrapEscape", false), function(v) DIST_API.state.autoBearTrapEscape = v end)
+HelpersTab:AddToggle("Auto Continuous Repair", SyncSavedToggle("Auto Continuous Repair", "autoContinuousRepair", false), function(v) DIST_API.state.autoContinuousRepair = v end)
+HelpersTab:AddToggle("Auto Sprint", SyncSavedToggle("Auto Sprint", "autoSprint", false), function(v) DIST_API.state.autoSprint = v end)
+HelpersTab:AddToggle("Fast Vault", SyncSavedToggle("Fast Vault", "fastVault", false), function(v) DIST_API.state.fastVault = v end)
+HelpersTab:AddSlider("Fast Vault Speed", 100, 215, SyncSavedSlider("Fast Vault Speed", "fastVaultSpeed", DIST_API.state.fastVaultSpeed), function(v) DIST_API.state.fastVaultSpeed = v end)
+HelpersTab:AddToggle("Fast Pallet Drop", SyncSavedToggle("Fast Pallet Drop", "fastPalletDrop", false), function(v) DIST_API.state.fastPalletDrop = v end)
+HelpersTab:AddSlider("Fast Pallet Drop Speed", 100, 250, SyncSavedSlider("Fast Pallet Drop Speed", "fastPalletDropSpeed", DIST_API.state.fastPalletDropSpeed), function(v) DIST_API.state.fastPalletDropSpeed = v end)
+HelpersTab:AddToggle("Fast Pallet Slide", SyncSavedToggle("Fast Pallet Slide", "fastPalletSlide", false), function(v) DIST_API.state.fastPalletSlide = v end)
+HelpersTab:AddSlider("Fast Pallet Slide Speed", 100, 215, SyncSavedSlider("Fast Pallet Slide Speed", "fastPalletSlideSpeed", DIST_API.state.fastPalletSlideSpeed), function(v) DIST_API.state.fastPalletSlideSpeed = v end)
+HelpersTab:AddToggle("Fast Unhook", SyncSavedToggle("Fast Unhook", "fastUnhook", false), function(v) DIST_API.state.fastUnhook = v end)
 HelpersTab:AddToggle("Insta Vault", SyncSavedToggle("Insta Vault", "instaVault", false), function(v) DIST_API.state.instaVault = v end)
 HelpersTab:AddToggle("Anti Knock", SyncSavedToggle("Anti Knock", "antiKnock", false), function(v) DIST_API.state.antiKnock = v end)
 HelpersTab:AddToggleWithKeybind("Auto Moonwalk", SyncSavedToggle("Auto Moonwalk", "autoMoonwalk", false), Enum.KeyCode.M, function(v) DIST_API.state.autoMoonwalk = v end)
@@ -2298,6 +2403,16 @@ local HubI18nEnToPt = {
     ["Auto Skill Check"] = "Auto Skill Check",
     ["Auto Skill Check Mode"] = "Modo do Auto Skill Check",
     ["Auto Trap Skill Check"] = "Auto Skill Check da Trap",
+    ["Auto Bear Trap Escape"] = "Escapar da Bear Trap",
+    ["Auto Continuous Repair"] = "Reparo Contínuo Automático",
+    ["Auto Sprint"] = "Sprint Automático",
+    ["Fast Vault"] = "Vault Rápido",
+    ["Fast Vault Speed"] = "Velocidade do Vault",
+    ["Fast Pallet Drop"] = "Derrubar Pallet Rápido",
+    ["Fast Pallet Drop Speed"] = "Velocidade de Derrubar Pallet",
+    ["Fast Pallet Slide"] = "Deslizar no Pallet Rápido",
+    ["Fast Pallet Slide Speed"] = "Velocidade do Slide",
+    ["Fast Unhook"] = "Desengate Rápido",
     ["Insta Vault"] = "Pulo Instantâneo",
     ["Pistol Aimbot"] = "Aimbot de Pistola",
     ["Auto Parry"] = "Auto Parry",
