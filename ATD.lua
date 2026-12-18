@@ -235,23 +235,49 @@ do
 
     function Helpers.isKillerPlayer(plr, char)
         if not plr then return false end
+        char = char or plr.Character
+
+        -- explicit round/role flags on the Player (same order as the original hub)
+        if plr:GetAttribute("RoundSurvivor") == true or plr:GetAttribute("Survivor") == true
+            or plr:GetAttribute("RankedRole") == "Survivor" then
+            return false
+        end
+        if plr:GetAttribute("RoundKiller") == true or plr:GetAttribute("IsKiller") == true
+            or plr:GetAttribute("RankedRole") == "Killer" then
+            return true
+        end
+
         if plr.Team then
             local tn = plr.Team.Name:lower()
             if tn:find("killer") or tn:find("assas") then return true end
             if tn:find("survivor") or tn:find("sobrev") then return false end
         end
-        if plr:GetAttribute("IsKiller") == true
-            or (char and (char:GetAttribute("IsKiller") == true
-                or char:GetAttribute("RoundKiller") == true
-                or char:GetAttribute("MorphedKiller") ~= nil
-                or char:GetAttribute("RankedMorphedKiller") ~= nil)) then
-            return true
+
+        if char then
+            if char:FindFirstChild("Skillcheck-gen") or char:FindFirstChild("Skillcheck-player") then
+                return false
+            end
+            if char:GetAttribute("MorphedKiller") ~= nil
+                or char:GetAttribute("RankedMorphedKiller") ~= nil
+                or char:GetAttribute("IsKiller") == true
+                or char:GetAttribute("RoundKiller") == true then
+                return true
+            end
+            if char:FindFirstChild("Lookscriptkiller") or char:FindFirstChild("KillerCollider")
+                or char:FindFirstChild("Killerost") or char:FindFirstChild("Instinct") then
+                return true
+            end
+            local root = char:FindFirstChild("HumanoidRootPart")
+                or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
+            if root and (root:FindFirstChild("RedSurfaceLight")
+                or root:FindFirstChild("KillerRedStainAttachment")
+                or root:FindFirstChild("KillerRedStain")) then
+                return true
+            end
         end
+
         local role = plr:GetAttribute("Role") or (char and char:GetAttribute("Role"))
         if type(role) == "string" and role:lower():find("killer") then
-            return true
-        end
-        if char and (char:FindFirstChild("Weapon") or char:FindFirstChild("Knife")) then
             return true
         end
         return false
@@ -2107,30 +2133,158 @@ pcall(function()
     end
     table.insert(App.cleanupCallbacks, removeCircle)
 
+    -- Ring renderer: flat part + SurfaceGui outline, snapped to the ground via raycast
+    local CIRCLE_LIFT = 0.12          -- studs above the ground so it never clips into it
+    local CIRCLE_THICKNESS = 0.05
+    local CIRCLE_RAY_UP = 4
+    local CIRCLE_RAY_DOWN = 40
+    local circleSmoothPos = nil
+    local circleSmoothUp = Vector3.new(0, 1, 0)
+    local circleIgnore = {}
+    local circleIgnoreAt = 0
+    local circleRayParams = RaycastParams.new()
+    circleRayParams.FilterType = Enum.RaycastFilterType.Exclude
+    circleRayParams.IgnoreWater = true
+
+    local function refreshCircleIgnore()
+        local now = os.clock()
+        if now - circleIgnoreAt < 0.5 then return end
+        circleIgnoreAt = now
+        table.clear(circleIgnore)
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr.Character then table.insert(circleIgnore, plr.Character) end
+        end
+        if workspace.CurrentCamera then table.insert(circleIgnore, workspace.CurrentCamera) end
+        if circlePart then table.insert(circleIgnore, circlePart) end
+        circleRayParams.FilterDescendantsInstances = circleIgnore
+    end
+
+    local function buildCirclePart()
+        local part = Instance.new("Part")
+        part.Name = "VD_ParryRangeCircle"
+        part.Anchored = true
+        part.CanCollide = false
+        part.CanTouch = false
+        part.CanQuery = false
+        part.CastShadow = false
+        part.Massless = true
+        part.Material = Enum.Material.SmoothPlastic
+        part.Transparency = 1
+        part.Size = Vector3.new(Settings.ParryRange * 2, CIRCLE_THICKNESS, Settings.ParryRange * 2)
+
+        local sg = Instance.new("SurfaceGui")
+        sg.Name = "RingGui"
+        sg.Face = Enum.NormalId.Top
+        sg.SizingMode = Enum.SurfaceGuiSizingMode.FixedSize
+        sg.CanvasSize = Vector2.new(512, 512)
+        sg.AlwaysOnTop = false
+        sg.LightInfluence = 0
+        sg.Brightness = 1.4
+        sg.ResetOnSpawn = false
+        sg.Parent = part
+
+        -- soft translucent fill
+        local fill = Instance.new("Frame")
+        fill.Name = "Fill"
+        fill.AnchorPoint = Vector2.new(0.5, 0.5)
+        fill.Position = UDim2.fromScale(0.5, 0.5)
+        fill.Size = UDim2.new(1, -16, 1, -16)
+        fill.BackgroundColor3 = Color3.fromRGB(240, 240, 245)
+        fill.BackgroundTransparency = 0.93
+        fill.BorderSizePixel = 0
+        fill.Parent = sg
+        Instance.new("UICorner", fill).CornerRadius = UDim.new(0.5, 0)
+
+        -- crisp outer ring
+        local stroke = Instance.new("UIStroke")
+        stroke.Name = "Ring"
+        stroke.Color = Color3.fromRGB(245, 245, 250)
+        stroke.Thickness = 7
+        stroke.Transparency = 0.15
+        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        stroke.Parent = fill
+
+        -- thin inner ring for depth
+        local inner = Instance.new("Frame")
+        inner.Name = "Inner"
+        inner.AnchorPoint = Vector2.new(0.5, 0.5)
+        inner.Position = UDim2.fromScale(0.5, 0.5)
+        inner.Size = UDim2.new(1, -44, 1, -44)
+        inner.BackgroundTransparency = 1
+        inner.BorderSizePixel = 0
+        inner.Parent = sg
+        Instance.new("UICorner", inner).CornerRadius = UDim.new(0.5, 0)
+        local innerStroke = Instance.new("UIStroke")
+        innerStroke.Color = Color3.fromRGB(245, 245, 250)
+        innerStroke.Thickness = 2
+        innerStroke.Transparency = 0.6
+        innerStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        innerStroke.Parent = inner
+
+        part.Parent = workspace
+        return part
+    end
+
     local function updateCircle()
         local character = LocalPlayer.Character
         local root = character and character:FindFirstChild("HumanoidRootPart")
         if not Settings.DrawCircle or not root then
             removeCircle()
+            circleSmoothPos = nil
             return
         end
         if not circlePart or not circlePart.Parent then
-            circlePart = Instance.new("Part")
-            circlePart.Name = "VD_ParryRangeCircle"
-            circlePart.Shape = Enum.PartType.Cylinder
-            circlePart.Anchored = true
-            circlePart.CanCollide = false
-            circlePart.CanTouch = false
-            circlePart.CanQuery = false
-            circlePart.Material = Enum.Material.Neon
-            circlePart.Color = Color3.fromRGB(240, 240, 245)
-            circlePart.Transparency = 0.84
-            circlePart.Size = Vector3.new(0.05, Settings.ParryRange * 2, Settings.ParryRange * 2)
-            circlePart.Parent = workspace
+            circlePart = buildCirclePart()
+            circleIgnoreAt = 0
+            circleSmoothPos = nil
         end
-        circlePart.Size = Vector3.new(0.05, Settings.ParryRange * 2, Settings.ParryRange * 2)
-        circlePart.CFrame = CFrame.new(root.Position - Vector3.new(0, 2.85, 0))
-            * CFrame.Angles(0, 0, math.rad(90))
+        refreshCircleIgnore()
+
+        local diameter = Settings.ParryRange * 2
+        circlePart.Size = Vector3.new(diameter, CIRCLE_THICKNESS, diameter)
+
+        -- Find the ground under the character
+        local rootPos = root.Position
+        local origin = rootPos + Vector3.new(0, CIRCLE_RAY_UP, 0)
+        local hit = workspace:Raycast(origin, Vector3.new(0, -(CIRCLE_RAY_UP + CIRCLE_RAY_DOWN), 0), circleRayParams)
+
+        local targetPos, targetUp
+        if hit then
+            targetUp = hit.Normal
+            targetPos = Vector3.new(rootPos.X, hit.Position.Y, rootPos.Z)
+                + targetUp * (CIRCLE_LIFT + CIRCLE_THICKNESS * 0.5)
+            -- keep the ring level with the real ground on slopes
+            if math.abs(targetUp.Y) > 0.001 then
+                local flatY = hit.Position.Y
+                    - ((targetPos.X - hit.Position.X) * targetUp.X + (targetPos.Z - hit.Position.Z) * targetUp.Z) / targetUp.Y
+                targetPos = Vector3.new(targetPos.X, flatY + (CIRCLE_LIFT + CIRCLE_THICKNESS * 0.5) * targetUp.Y, targetPos.Z)
+            end
+        else
+            -- no ground found (jumping / void): fall back to character feet
+            local hum = character:FindFirstChildOfClass("Humanoid")
+            local feet = (hum and hum.HipHeight or 2) + root.Size.Y * 0.5
+            targetUp = Vector3.new(0, 1, 0)
+            targetPos = rootPos - Vector3.new(0, feet - CIRCLE_LIFT, 0)
+        end
+
+        -- Smooth so the ring doesn't jitter on bumpy ground
+        if not circleSmoothPos then
+            circleSmoothPos = targetPos
+            circleSmoothUp = targetUp
+        else
+            circleSmoothPos = Vector3.new(
+                targetPos.X,
+                circleSmoothPos.Y + (targetPos.Y - circleSmoothPos.Y) * 0.4,
+                targetPos.Z
+            )
+            circleSmoothUp = circleSmoothUp:Lerp(targetUp, 0.3)
+            if circleSmoothUp.Magnitude < 0.001 then circleSmoothUp = targetUp end
+        end
+
+        local up = circleSmoothUp.Unit
+        local ref = math.abs(up.Z) < 0.99 and Vector3.new(0, 0, 1) or Vector3.new(1, 0, 0)
+        local right = ref:Cross(up).Unit
+        circlePart.CFrame = CFrame.fromMatrix(circleSmoothPos, right, up)
     end
 
     local function getParryMode()
@@ -3131,6 +3285,7 @@ pcall(function()
     local AimState = {
         toggled = false,
         lastAbilityFire = {},
+        grabUntil = 0,
     }
 
     -- FOV Circle
@@ -3246,30 +3401,45 @@ pcall(function()
         end
     end
 
-    -- Target selection
-    local function isEnemy(plr, char)
+    -- =================================================================
+    -- Target selection (killer detection follows the original hub)
+    -- =================================================================
+    local losParams = RaycastParams.new()
+    losParams.FilterType = Enum.RaycastFilterType.Exclude
+    losParams.IgnoreWater = true
+    pcall(function() losParams.RespectCanCollide = true end)
+
+    local function getKey(name, default)
+        local ok, kc = pcall(function() return Enum.KeyCode[name] end)
+        if ok and kc then return kc end
+        return default
+    end
+
+    local function hasLineOfSight(fromPos, targetPart)
+        if not targetPart or not targetPart.Parent then return false end
+        local ignore = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then table.insert(ignore, p.Character) end
+        end
+        local cam = workspace.CurrentCamera
+        if cam then table.insert(ignore, cam) end
+        losParams.FilterDescendantsInstances = ignore
+        return workspace:Raycast(fromPos, targetPart.Position - fromPos, losParams) == nil
+    end
+
+    -- want: "killer" | "survivor" | "auto" (gun: opposite role of the local player)
+    local function isTargetable(plr, char, want)
         if not plr or plr == LocalPlayer then return false end
         if not char or not char:IsA("Model") then return false end
         local hum = char:FindFirstChildOfClass("Humanoid")
         if not hum or hum.Health <= 0 then return false end
+        local isK = Helpers.isKillerPlayer(plr, char)
+        if want == "killer" then return isK end
+        if want == "survivor" then return not isK end
         if Settings.gunAimbotTeamCheck then
-            local localK = Helpers.isLocalKiller()
-            local enemyK = Helpers.isKillerPlayer(plr, char)
-            if localK and enemyK then return false end
-            if (not localK) and (not enemyK) then return false end
+            return isK ~= Helpers.isLocalKiller()
         end
         return true
-    end
-
-    local function hasLineOfSight(fromPos, targetPart)
-        if not Settings.gunAimbotWallCheck then return true end
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        local ignore = { LocalPlayer.Character }
-        if targetPart and targetPart.Parent then table.insert(ignore, targetPart.Parent) end
-        params.FilterDescendantsInstances = ignore
-        local res = workspace:Raycast(fromPos, targetPart.Position - fromPos, params)
-        return res == nil
     end
 
     local function getAimPart(char, mode)
@@ -3281,7 +3451,7 @@ pcall(function()
         return char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
     end
 
-    local function findBestTarget(fovPx, partMode, requireLOS)
+    local function findBestTarget(fovPx, partMode, requireLOS, want)
         local cam = workspace.CurrentCamera
         if not cam then return nil end
         local vp = cam.ViewportSize
@@ -3290,7 +3460,7 @@ pcall(function()
 
         for _, plr in ipairs(Players:GetPlayers()) do
             local char = plr.Character
-            if isEnemy(plr, char) then
+            if isTargetable(plr, char, want) then
                 local part = getAimPart(char, partMode or "Head")
                 if part and part.Parent then
                     local screen, onScreen = cam:WorldToViewportPoint(part.Position)
@@ -3309,21 +3479,67 @@ pcall(function()
         return best
     end
 
-    local function predictPosition(part, seconds)
-        if not part then return nil end
+    local function getVelocity(char, part)
         local vel = part.AssemblyLinearVelocity
-        if not vel or vel.Magnitude < 0.5 then return part.Position end
+        if vel and vel.Magnitude > 0.8 and vel.Magnitude < 90 then return vel end
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.MoveDirection.Magnitude > 0.05 then
+            return hum.MoveDirection * math.max(hum.WalkSpeed, 14)
+        end
+        return Vector3.new(0, 0, 0)
+    end
+
+    local function predictPosition(part, seconds)
+        if not part or not part.Parent then return nil end
+        local char = part:FindFirstAncestorOfClass("Model")
+        local vel = getVelocity(char, part)
+        vel = Vector3.new(vel.X, vel.Y * 0.2, vel.Z)
         return part.Position + vel * (seconds or 0.12)
     end
 
     local function aimAt(worldPos, smooth)
         local cam = workspace.CurrentCamera
-        if not cam then return end
+        if not cam or not worldPos then return end
         local camPos = cam.CFrame.Position
         local dir = worldPos - camPos
         if dir.Magnitude < 0.05 then return end
         local targetCF = CFrame.lookAt(camPos, camPos + dir)
         cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp(smooth or 0.25, 0.01, 1))
+    end
+
+    -- Projectile solver (same model as the original: speed + gravity drop)
+    local function solveProjectile(origin, targetPos, targetVel, speed, gravity)
+        local lo, hi = 0.005, 2.8
+        for _ = 1, 14 do
+            local t = (lo + hi) * 0.5
+            local p = targetPos + targetVel * t
+            local d = (p - origin) + Vector3.new(0, 0.5 * gravity * t * t, 0)
+            if d.Magnitude > (3 + speed * t) then lo = t else hi = t end
+        end
+        local t = (lo + hi) * 0.5
+        local lead = targetPos + targetVel * t
+        local aim = lead + Vector3.new(0, 0.5 * gravity * t * t, 0)
+        -- target out of ballistic reach: fall back to a straight shot with lead only
+        -- (avoids lobbing the projectile almost vertically)
+        if ((aim - origin).Magnitude - (3 + speed * t)) > 6 then
+            local flight = math.clamp((targetPos - origin).Magnitude / math.max(speed, 1), 0, 2.8)
+            aim = targetPos + targetVel * flight
+        end
+        local dir = aim - origin
+        if dir.Magnitude < 0.1 then return nil end
+        return dir.Unit
+    end
+
+    local function computeAbilityDir(fov, origin, speed, gravity, want)
+        local tgt = findBestTarget(fov, "Torso", false, want or "survivor")
+        if not tgt then return nil end
+        local vel = getVelocity(tgt.char, tgt.part)
+        local hum = tgt.char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.FloorMaterial ~= Enum.Material.Air then
+            vel = Vector3.new(vel.X, 0, vel.Z)
+        end
+        local dir = solveProjectile(origin, tgt.part.Position, vel, speed, gravity)
+        return dir, tgt
     end
 
     -- Tracer
@@ -3384,204 +3600,396 @@ pcall(function()
         end)
     end
 
-    -- Hook damage/hit remotes
+    -- =================================================================
+    -- Real game mechanics (taken from the original hub)
+    --   * abilities are fired by the game itself; we rewrite the aim
+    --     direction inside FireServer (silent aim) via __namecall hook
+    --   * camera aim runs after the game camera (RenderPriority.Camera + 1)
+    -- =================================================================
+    local GRAVITY_PROJ = 98.1
+    local SPEED_FLASK = 59.5
+    local SPEED_CHAIN = 140
+    local GENV = (type(getgenv) == "function" and getgenv()) or _G
+
+    local function isStalker(char)
+        if not char then return false end
+        local m = tostring(char:GetAttribute("MorphedKiller") or char:GetAttribute("RankedMorphedKiller") or "")
+        return m == "Stalker" or char:GetAttribute("Stalker") == true
+    end
+
+    -- Recoil suppression (unbind the game's recoil step + silence CameraShaker)
+    local lastShotAt = 0
+    local function suppressRecoil()
+        lastShotAt = tick()
+        pcall(function() RunService:UnbindFromRenderStep("TofRecoil") end)
+        task.defer(function()
+            pcall(function() RunService:UnbindFromRenderStep("TofRecoil") end)
+        end)
+    end
+
+    pcall(function() RunService:UnbindFromRenderStep("EVA_NoRecoilGuard") end)
     pcall(function()
-        local rem = ReplicatedStorage:FindFirstChild("Remotes")
-        if not rem then return end
-        local function hook(parent)
-            if not parent then return end
-            for _, ev in ipairs(parent:GetChildren()) do
-                if ev:IsA("RemoteEvent") then
-                    local ln = ev.Name:lower()
-                    if ln:find("hit") or ln:find("damage") or ln:find("attack") or ln:find("shot") then
-                        track(ev.OnClientEvent:Connect(function()
-                            if Settings.showHitmarker then
-                                flashHitmarker()
-                            end
-                        end))
-                    end
-                end
+        RunService:BindToRenderStep("EVA_NoRecoilGuard", Enum.RenderPriority.Character.Value, function()
+            if Settings.noRecoil and (tick() - lastShotAt) <= 0.75 then
+                pcall(function() RunService:UnbindFromRenderStep("TofRecoil") end)
             end
-        end
-        hook(rem)
-        hook(rem:FindFirstChild("Items"))
+        end)
     end)
 
-    -- Instant Charge
-    local chargeAcc = 0
-    track(RunService.Heartbeat:Connect(function(dt)
-        if App.destroyed or not Settings.instantCharge then return end
-        chargeAcc = chargeAcc + dt
-        if chargeAcc < 0.05 then return end
-        chargeAcc = 0
-        local char = LocalPlayer.Character
-        if not char then return end
+    task.spawn(function()
         pcall(function()
-            char:SetAttribute("Charged", true)
-            local itemName = char:GetAttribute("EquippedItem")
-            if itemName then
-                local tool = char:FindFirstChild(itemName)
-                if tool then
-                    tool:SetAttribute("Charged", true)
-                    tool:SetAttribute("ChargeTime", 0)
-                    tool:SetAttribute("Charge", 1)
-                    for _, v in ipairs(tool:GetDescendants()) do
-                        if v:IsA("NumberValue") and v.Name:lower():find("charge") then
-                            v.Value = 1
-                        end
+            local modules = ReplicatedStorage:FindFirstChild("Modules")
+            local shaker = modules and modules:FindFirstChild("CameraShaker")
+            if not shaker then return end
+            local m = require(shaker)
+            if type(m) ~= "table" then return end
+            if type(m.ShakeOnce) == "function" then
+                m._evaOrigShakeOnce = m._evaOrigShakeOnce or m.ShakeOnce
+                local orig = m._evaOrigShakeOnce
+                m.ShakeOnce = function(self, ...)
+                    if Settings.noRecoil then return nil end
+                    return orig(self, ...)
+                end
+            end
+            if type(m.StartShake) == "function" then
+                m._evaOrigStartShake = m._evaOrigStartShake or m.StartShake
+                local orig = m._evaOrigStartShake
+                m.StartShake = function(self, ...)
+                    if Settings.noRecoil then
+                        return { StartFadeOut = function() end }
                     end
+                    return orig(self, ...)
                 end
             end
         end)
-    end))
+    end)
 
-    -- Toggle key handling
+    -- Called when our own Twist of Fate shot is sent
+    local function onGunFired()
+        local cam = workspace.CurrentCamera
+        local char = LocalPlayer.Character
+        if not cam or not char then return end
+        local origin = cam.CFrame.Position
+        local look = cam.CFrame.LookVector * 400
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.IgnoreWater = true
+        params.FilterDescendantsInstances = { char }
+        local res = workspace:Raycast(origin, look, params)
+        local hitPos = res and res.Position or (origin + look)
+
+        if Settings.showTracer then
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hrp then spawnTracer(hrp.Position + Vector3.new(0, 1.5, 0), hitPos) end
+        end
+        if Settings.showHitmarker and res and res.Instance then
+            local model = res.Instance:FindFirstAncestorOfClass("Model")
+            local plr = model and Players:GetPlayerFromCharacter(model)
+            if plr and plr ~= LocalPlayer and Helpers.isKillerPlayer(plr, model) then
+                flashHitmarker()
+            end
+        end
+    end
+
+    -- Silent aim: rewrite what the game sends to the server
+    local spearChargeStart = 0
+    local function serverNow()
+        local ok, t = pcall(function() return workspace:GetServerTimeNow() end)
+        return (ok and type(t) == "number") and t or tick()
+    end
+
+    local function handleRemote(remote, args)
+        local name = remote.Name
+        local cam = workspace.CurrentCamera
+        local camPos = cam and cam.CFrame.Position
+        if not camPos then return end
+
+        if name == "SpearState" then
+            local a = args[1]
+            if a == "start" or a == "charge" or a == "begin" then
+                if type(args[3]) == "number" and args[3] > 0 then
+                    spearChargeStart = args[3]
+                else
+                    spearChargeStart = serverNow()
+                end
+            elseif a == "cancel" then
+                spearChargeStart = 0
+            end
+            return
+        end
+
+        if name == "Spearthrow" then
+            if not (Settings.veilSpearAimbot and Settings.veilSpearSilent) then return end
+            local fov = math.max(Settings.veilSpearFOV or 140, 320)
+            local a = args[1]
+            if type(a) == "table" and typeof(a.Direction) == "Vector3" then
+                local origin = typeof(a.Origin) == "Vector3" and a.Origin or camPos
+                local charge = 1
+                if type(a.ReleasedAt) == "number" and spearChargeStart > 0 then
+                    charge = math.clamp(a.ReleasedAt - spearChargeStart, 0.7, 7)
+                end
+                local speed = math.clamp(charge * 165, 66, 165)
+                local dir = computeAbilityDir(fov, origin, speed, GRAVITY_PROJ, "survivor")
+                if dir then a.Direction = dir end
+            elseif typeof(a) == "Vector3" then
+                local dir = computeAbilityDir(fov, camPos, 165, GRAVITY_PROJ, "survivor")
+                if dir then args[1] = dir end
+            end
+            return
+        end
+
+        if name == "ThrowFlask" then
+            if not Settings.cureFlaskAimbot then return end
+            local char = LocalPlayer.Character
+            if char and char:GetAttribute("IsCarrying") == true then return end
+            if typeof(args[1]) ~= "Vector3" then return end
+            local origin = typeof(args[2]) == "Vector3" and args[2] or camPos
+            local arc = math.max(Settings.cureFlaskArc or 0.55, 0.05)
+            local grav = GRAVITY_PROJ * (arc / 0.55)
+            local dir = computeAbilityDir(math.max(Settings.cureFlaskFOV or 130, 320), origin, SPEED_FLASK, grav, "survivor")
+            if dir then args[1] = dir end
+            return
+        end
+
+        if name == "ChainThrow" then
+            if not Settings.butcherChainAimbot then return end
+            local char = LocalPlayer.Character
+            if char and (char:GetAttribute("IsCarrying") == true or char:GetAttribute("IsStunned") == true) then return end
+            if typeof(args[1]) ~= "Vector3" then return end
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local origin = hrp and (hrp.Position + Vector3.new(0, 1.5, 0)) or camPos
+            local dir = computeAbilityDir(math.max(Settings.butcherChainFOV or 160, 320), origin, SPEED_CHAIN, 0, "survivor")
+            if dir then args[1] = dir end
+            return
+        end
+
+        if (name == "Fire" or name == "AimHold") and remote.Parent and remote.Parent.Name == "Twist of Fate" then
+            if name == "Fire" then
+                if Settings.instantCharge then
+                    args[3] = math.max(tonumber(args[3]) or 1, 3)
+                    args.n = 3
+                end
+                if Settings.noRecoil then suppressRecoil() end
+                task.defer(onGunFired)
+            end
+        end
+    end
+
+    -- Install the __namecall hook once (re-executing the script only swaps the handler)
+    local hookInstalled = false
+    do
+        GENV.EVA_HandleRemote = handleRemote
+        if GENV.EVA_NcHooked then
+            hookInstalled = true
+        elseif type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+            local WATCH = {
+                Spearthrow = true, SpearState = true, ThrowFlask = true,
+                ChainThrow = true, Fire = true, AimHold = true,
+            }
+            local wrap = (type(newcclosure) == "function") and newcclosure or function(f) return f end
+            local oldNc
+            local ok = pcall(function()
+                oldNc = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+                    if getnamecallmethod() == "FireServer"
+                        and not (type(checkcaller) == "function" and checkcaller())
+                        and typeof(self) == "Instance"
+                        and self.ClassName == "RemoteEvent"
+                        and WATCH[self.Name] then
+                        local handler = GENV.EVA_HandleRemote
+                        if handler then
+                            local cnt = select("#", ...)
+                            local args = { ... }
+                            pcall(handler, self, args)
+                            cnt = math.max(cnt, args.n or 0)
+                            return oldNc(self, table.unpack(args, 1, cnt))
+                        end
+                    end
+                    return oldNc(self, ...)
+                end))
+            end)
+            if ok and oldNc then
+                GENV.EVA_NcHooked = true
+                hookInstalled = true
+            end
+        end
+    end
+
+    -- Input: toggle key + grab window
     track(UIS.InputBegan:Connect(function(input, gp)
         if gp then return end
         if Settings.gunAimbotMode == "Toggle" then
-            local key = Enum.KeyCode[Settings.gunAimbotKey] or Enum.KeyCode.E
-            if input.KeyCode == key then
+            if input.KeyCode == getKey(Settings.gunAimbotKey, Enum.KeyCode.E) then
                 AimState.toggled = not AimState.toggled
+            end
+        end
+        if Settings.stalkerGrabAimbot then
+            local c = LocalPlayer.Character
+            if c and isStalker(c) then
+                local kc = input.KeyCode
+                if kc == getKey(Settings.stalkerGrabKey, Enum.KeyCode.F)
+                    or kc == Enum.KeyCode.Q or kc == Enum.KeyCode.E
+                    or kc == Enum.KeyCode.R or kc == Enum.KeyCode.F
+                    or input.UserInputType == Enum.UserInputType.MouseButton2 then
+                    AimState.grabUntil = tick() + 1.1
+                end
             end
         end
     end))
 
     local function isAimKeyDown()
         if Settings.gunAimbotMode == "Toggle" then return AimState.toggled end
-        local key = Enum.KeyCode[Settings.gunAimbotKey] or Enum.KeyCode.E
-        return UIS:IsKeyDown(key) or UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+        return UIS:IsKeyDown(getKey(Settings.gunAimbotKey, Enum.KeyCode.E))
     end
 
-    -- Ability remote helper
-    local function fireAbilityRemote(folderNames, eventNames, args)
-        local rem = ReplicatedStorage:FindFirstChild("Remotes")
-        if not rem then return false end
-        for _, folderName in ipairs(folderNames) do
-            local folder = rem:FindFirstChild(folderName)
-            if folder then
-                for _, evName in ipairs(eventNames) do
-                    local ev = folder:FindFirstChild(evName)
-                    if ev and ev:IsA("RemoteEvent") then
-                        pcall(function() ev:FireServer(table.unpack(args or {})) end)
-                        return true
+    local function gunAimActive(char)
+        if isAimKeyDown() then return true end
+        local tool = char:FindFirstChild("Twist of Fate")
+        if not tool then return false end
+        if UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return true end
+        return char:GetAttribute("Aiming") == true
+            or LocalPlayer:GetAttribute("TofAimZoom") == true
+            or tool:GetAttribute("tofState") == "aiming"
+            or char:GetAttribute("tofState") == "aiming"
+    end
+
+    local function assistProjectile(fov, smooth, speed, gravity)
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local origin = cam.CFrame.Position
+        local dir = computeAbilityDir(fov, origin, speed, gravity, "survivor")
+        if dir then aimAt(origin + dir * 100, smooth) end
+    end
+
+    -- Camera aim (runs after the game's own camera script)
+    local CAMERA_BIND = "EVA_AimbotCamera"
+    local function cameraStep()
+        if App.destroyed then return end
+        local char = LocalPlayer.Character
+        local cam = workspace.CurrentCamera
+        if not char or not cam then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+
+        -- Gun (Twist of Fate)
+        if Settings.gunAimbot and gunAimActive(char) then
+            local target = findBestTarget(
+                Settings.gunAimbotFOV, Settings.gunAimbotPart, Settings.gunAimbotVisibleOnly, "auto")
+            if target then
+                aimAt(predictPosition(target.part, Settings.gunAimbotPrediction), Settings.gunAimbotSmooth)
+            end
+        end
+
+        -- Camera assist for throwables (silent mode uses the remote rewrite instead)
+        if Settings.veilSpearAimbot and (not Settings.veilSpearSilent or not hookInstalled)
+            and UIS:IsKeyDown(getKey(Settings.veilSpearKey, Enum.KeyCode.R)) then
+            assistProjectile(Settings.veilSpearFOV, Settings.veilSpearSmooth, 165, GRAVITY_PROJ)
+        end
+        if Settings.cureFlaskAimbot and UIS:IsKeyDown(getKey(Settings.cureFlaskKey, Enum.KeyCode.T)) then
+            local arc = math.max(Settings.cureFlaskArc or 0.55, 0.05)
+            assistProjectile(Settings.cureFlaskFOV, Settings.cureFlaskSmooth, SPEED_FLASK, GRAVITY_PROJ * (arc / 0.55))
+        end
+        if Settings.butcherChainAimbot and UIS:IsKeyDown(getKey(Settings.butcherChainKey, Enum.KeyCode.G)) then
+            assistProjectile(Settings.butcherChainFOV, Settings.butcherChainSmooth, SPEED_CHAIN, 0)
+        end
+
+        -- Stalker grab: lock camera + body on the nearest survivor while grabbing
+        if Settings.stalkerGrabAimbot and hrp then
+            local active = UIS:IsKeyDown(getKey(Settings.stalkerGrabKey, Enum.KeyCode.F))
+                or tick() < AimState.grabUntil
+                or char:GetAttribute("Grabbing") == true
+                or char:GetAttribute("Dashing") == true
+            if active and char:GetAttribute("IsCarrying") ~= true and char:GetAttribute("IsStunned") ~= true then
+                local target = findBestTarget(math.max(Settings.stalkerGrabFOV, 120), "Torso", false, "survivor")
+                if target and (target.part.Position - hrp.Position).Magnitude <= 40 then
+                    local vel = getVelocity(target.char, target.part)
+                    local p = target.part.Position + Vector3.new(vel.X, 0, vel.Z) * 0.07
+                    aimAt(p, Settings.stalkerGrabSmooth)
+                    local flat = Vector3.new(p.X, hrp.Position.Y, p.Z)
+                    if (flat - hrp.Position).Magnitude > 0.5 then
+                        hrp.CFrame = hrp.CFrame:Lerp(CFrame.lookAt(hrp.Position, flat), 0.65)
                     end
                 end
             end
         end
-        return false
     end
 
-    local function canFireAbility(keyName, cooldown)
-        local now = tick()
-        local last = AimState.lastAbilityFire[keyName] or 0
-        if now - last < (cooldown or 0.5) then return false end
-        AimState.lastAbilityFire[keyName] = now
-        return true
+    pcall(function() RunService:UnbindFromRenderStep(CAMERA_BIND) end)
+    local boundOk = pcall(function()
+        RunService:BindToRenderStep(CAMERA_BIND, Enum.RenderPriority.Camera.Value + 1, function()
+            pcall(cameraStep)
+        end)
+    end)
+    if not boundOk then
+        track(RunService.RenderStepped:Connect(function() pcall(cameraStep) end))
     end
 
-    local function doVeilSpear(target)
-        if not target or not target.part then return end
-        if not canFireAbility("veil", 0.35) then return end
-        local pred = predictPosition(target.part, Settings.veilSpearPrediction or 0.18)
-        if not Settings.veilSpearSilent then
-            aimAt(pred, Settings.veilSpearSmooth or 0.2)
-            task.wait(0.03)
-        end
-        fireAbilityRemote({ "Killers", "Abilities", "Veil" }, { "Spearthrow", "Spear", "ThrowSpear", "visualize" }, { pred, target.part.Position })
-    end
-
-    local function doCureFlask(target)
-        if not target or not target.part then return end
-        if not canFireAbility("cure", 0.6) then return end
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if not hrp then return end
-        local from = hrp.Position + Vector3.new(0, 2, 0)
-        local to = predictPosition(target.part, 0.15)
-        local dist = (to - from).Magnitude
-        local arc = Settings.cureFlaskArc or 0.55
-        local apex = from:Lerp(to, 0.5) + Vector3.new(0, dist * arc, 0)
-        aimAt(apex, Settings.cureFlaskSmooth or 0.2)
-        task.wait(0.03)
-        fireAbilityRemote({ "Killers", "Abilities", "Cure" }, { "ThrowFlask", "VisualizeFlask", "PrepareFlask" }, { apex, to, target.part })
-    end
-
-    local function doStalkerGrab(target)
-        if not target or not target.part then return end
-        if not canFireAbility("stalker_grab", 0.5) then return end
-        aimAt(target.part.Position, Settings.stalkerGrabSmooth or 0.22)
-        task.wait(0.03)
-        fireAbilityRemote({ "Killers", "Abilities", "Stalker" }, { "grab", "StartGrabHitbox" }, { target.part, target.plr.Character })
-    end
-
-    local function doAutoStalk()
-        if not Settings.stalkerAutoStalk then return end
-        local char = LocalPlayer.Character
-        if not char then return end
-        if char:GetAttribute("Stalking") == true then return end
-        if not canFireAbility("stalker_stalk", 1.0) then return end
-        fireAbilityRemote({ "Killers", "Abilities", "Stalker" }, { "Stalk", "StartStalk" }, {})
-    end
-
-    local function doButcherChain(target)
-        if not target or not target.part then return end
-        if not canFireAbility("butcher_chain", 0.5) then return end
-        local pred = predictPosition(target.part, Settings.butcherChainPrediction or 0.22)
-        aimAt(pred, Settings.butcherChainSmooth or 0.25)
-        task.wait(0.03)
-        fireAbilityRemote({ "Killers", "Abilities", "Butcher" }, { "ChainThrow", "ThrowChain" }, { pred, target.part })
-    end
-
-    -- Main loop
     track(RunService.RenderStepped:Connect(function()
         if App.destroyed then return end
         refreshVisuals()
-        if not LocalPlayer.Character then return end
+    end))
 
-        if Settings.gunAimbot and isAimKeyDown() then
-            local target = findBestTarget(Settings.gunAimbotFOV, Settings.gunAimbotPart, Settings.gunAimbotVisibleOnly)
-            if target and target.part then
-                local pred = predictPosition(target.part, Settings.gunAimbotPrediction or 0.12)
-                aimAt(pred, Settings.gunAimbotSmooth or 0.25)
+    -- Auto Stalk (hold the stalk button while a survivor is in range)
+    local stalkState = { active = false, lastHold = 0 }
+    local function stopStalk()
+        if not stalkState.active then return end
+        stalkState.active = false
+        local rem = ReplicatedStorage:FindFirstChild("Remotes")
+        local k = rem and rem:FindFirstChild("Killers")
+        local st = k and k:FindFirstChild("Stalker")
+        if not st then return end
+        local stop = st:FindFirstChild("StopStalking")
+        local hold = st:FindFirstChild("StalkHold")
+        if stop then pcall(function() stop:FireServer() end) end
+        if hold then pcall(function() hold:FireServer(false) end) end
+    end
+
+    track(RunService.Heartbeat:Connect(function()
+        if App.destroyed then return end
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not Settings.stalkerAutoStalk or not hrp or not isStalker(char) then
+            stopStalk()
+            return
+        end
+        if char:GetAttribute("IsCarrying") == true or char:GetAttribute("IsStunned") == true
+            or char:GetAttribute("Immobile") == true then
+            stopStalk()
+            return
+        end
+        local near = false
+        for _, plr in ipairs(Players:GetPlayers()) do
+            local c = plr.Character
+            if isTargetable(plr, c, "survivor") then
+                local r = c:FindFirstChild("HumanoidRootPart")
+                if r and (r.Position - hrp.Position).Magnitude <= 70
+                    and c:GetAttribute("Knocked") ~= true and c:GetAttribute("IsHooked") ~= true then
+                    near = true
+                    break
+                end
             end
         end
-
-        if Settings.veilSpearAimbot then
-            local key = Enum.KeyCode[Settings.veilSpearKey] or Enum.KeyCode.R
-            if UIS:IsKeyDown(key) then
-                local target = findBestTarget(Settings.veilSpearFOV, "Head", false)
-                if target then doVeilSpear(target) end
-            end
+        if not near then
+            stopStalk()
+            return
         end
-
-        if Settings.cureFlaskAimbot then
-            local key = Enum.KeyCode[Settings.cureFlaskKey] or Enum.KeyCode.T
-            if UIS:IsKeyDown(key) then
-                local target = findBestTarget(Settings.cureFlaskFOV, "Head", false)
-                if target then doCureFlask(target) end
-            end
-        end
-
-        if Settings.stalkerGrabAimbot then
-            local key = Enum.KeyCode[Settings.stalkerGrabKey] or Enum.KeyCode.F
-            if UIS:IsKeyDown(key) then
-                local target = findBestTarget(Settings.stalkerGrabFOV, "Head", false)
-                if target then doStalkerGrab(target) end
-            end
-        end
-
-        if Settings.stalkerAutoStalk then
-            doAutoStalk()
-        end
-
-        if Settings.butcherChainAimbot then
-            local key = Enum.KeyCode[Settings.butcherChainKey] or Enum.KeyCode.G
-            if UIS:IsKeyDown(key) then
-                local target = findBestTarget(Settings.butcherChainFOV, "Head", false)
-                if target then doButcherChain(target) end
-            end
+        local now = tick()
+        if now - stalkState.lastHold < 0.25 then return end
+        stalkState.lastHold = now
+        local rem = ReplicatedStorage:FindFirstChild("Remotes")
+        local k = rem and rem:FindFirstChild("Killers")
+        local st = k and k:FindFirstChild("Stalker")
+        local hold = st and st:FindFirstChild("StalkHold")
+        if hold and hold:IsA("RemoteEvent") then
+            stalkState.active = true
+            pcall(function() hold:FireServer(true) end)
         end
     end))
+
+    table.insert(App.cleanupCallbacks, function()
+        pcall(function() RunService:UnbindFromRenderStep(CAMERA_BIND) end)
+        pcall(function() RunService:UnbindFromRenderStep("EVA_NoRecoilGuard") end)
+        pcall(stopStalk)
+        if GENV.EVA_HandleRemote == handleRemote then GENV.EVA_HandleRemote = nil end
+    end)
 
     -- Cleanup
     table.insert(App.cleanupCallbacks, function()
