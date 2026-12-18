@@ -1,1256 +1,1084 @@
--- Violence District | Minimal Standalone (Upgraded UI)
--- Features: Auto Parry + Auto Skill Check, range circle, distance, platform mode, & ESP.
+-- Violence District | Standalone Auto Skill Check
+-- Logika lengkap diekstrak dari file sumber (Generator, Healing, King Scourge, Bear Trap, Anti-Stuck)
+
+if type(_G.VD_AutoSkillCheckCleanup) == "function" then
+	pcall(_G.VD_AutoSkillCheckCleanup)
+end
 
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
+
+local VirtualInputManager = nil
+pcall(function()
+	VirtualInputManager = game:GetService("VirtualInputManager")
+end)
 
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+while not LocalPlayer do
+	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+	LocalPlayer = Players.LocalPlayer
+end
 
--- Clean up previous copy
-local old = PlayerGui:FindFirstChild("VD_MiniPanel")
-if old then old:Destroy() end
-
-local Settings = {
-    AutoParry = false,
-    AutoSkillCheck = false,
-    DrawCircle = true,
-    ParryRange = 18,
-    ParryMode = "Auto", -- Auto / PC / Mobile
-    KillerESP = false,
-    SurvivorESP = false,
-    DistanceESP = true,
-    NameESP = true,
-    HealthESP = true,
-    ObjectiveESP = false,
-    GeneratorESP = false,
-}
-
-local Theme = {
-    Bg = Color3.fromRGB(16, 15, 24),
-    Header = Color3.fromRGB(24, 21, 36),
-    Surface = Color3.fromRGB(26, 24, 38),
-    SurfaceHover = Color3.fromRGB(34, 31, 49),
-    Stroke = Color3.fromRGB(133, 92, 255),
-    Border = Color3.fromRGB(54, 48, 78),
-    Accent = Color3.fromRGB(133, 92, 255),
-    AccentDark = Color3.fromRGB(98, 65, 200),
-    TextPrimary = Color3.fromRGB(240, 237, 250),
-    TextMuted = Color3.fromRGB(154, 146, 182),
-    ToggleOff = Color3.fromRGB(58, 54, 76),
-    Danger = Color3.fromRGB(215, 72, 92),
-    Success = Color3.fromRGB(78, 224, 145),
+--==================================================
+-- Konfigurasi
+--==================================================
+local Config = {
+	AutoSkillCheck = true,
+	AutoSkillCheckMode = "Great", -- "Great" | "Legit" | "Good"
+	AutoBearTrapEscape = true,
+	ShowMiniUI = true,
 }
 
 local Connections = {}
-local function track(connection)
-    table.insert(Connections, connection)
-    return connection
+local function addConnection(conn)
+	if conn then
+		table.insert(Connections, conn)
+	end
+	return conn
 end
 
-local function tween(obj, duration, props, style, dir)
-    local info = TweenInfo.new(
-        duration or 0.18,
-        style or Enum.EasingStyle.Quad,
-        dir or Enum.EasingDirection.Out
-    )
-    local t = TweenService:Create(obj, info, props)
-    t:Play()
-    return t
+--==================================================
+-- Helper: Deteksi Role Killer, Mobile, dan Lobby
+--==================================================
+local killerCache = setmetatable({}, { __mode = "k" })
+
+local function isKiller(player)
+	if not player then
+		return false
+	end
+
+	local now = tick()
+	local team = player.Team
+	local char = player.Character
+	local cached = killerCache[player]
+	if cached and cached.team == team and cached.char == char and (now - cached.at) < 1 then
+		return cached.val
+	end
+
+	local result = false
+	if team then
+		local teamName = team.Name:lower()
+		if teamName:find("survivor") then
+			killerCache[player] = { val = false, at = now, team = team, char = char }
+			return false
+		end
+		if teamName:find("killer") then
+			killerCache[player] = { val = true, at = now, team = team, char = char }
+			return true
+		end
+	end
+
+	if player:GetAttribute("RoundSurvivor") == true
+		or player:GetAttribute("Survivor") == true
+		or player:GetAttribute("RankedRole") == "Survivor"
+	then
+		killerCache[player] = { val = false, at = now, team = team, char = char }
+		return false
+	end
+
+	if player:GetAttribute("RoundKiller") == true
+		or player:GetAttribute("IsKiller") == true
+		or player:GetAttribute("RankedRole") == "Killer"
+	then
+		killerCache[player] = { val = true, at = now, team = team, char = char }
+		return true
+	end
+
+	if char then
+		if char:FindFirstChild("Skillcheck-gen") or char:FindFirstChild("Skillcheck-player") then
+			result = false
+		elseif char:GetAttribute("MorphedKiller") ~= nil
+			or char:GetAttribute("RankedMorphedKiller") ~= nil
+			or char:GetAttribute("IsKiller") == true
+		then
+			result = true
+		elseif char:FindFirstChild("Lookscriptkiller")
+			or char:FindFirstChild("KillerCollider")
+			or char:FindFirstChild("Killerost")
+			or char:FindFirstChild("Instinct")
+		then
+			result = true
+		else
+			local root = char:FindFirstChild("HumanoidRootPart")
+				or char:FindFirstChild("Torso")
+				or char:FindFirstChild("UpperTorso")
+			if root and (
+				root:FindFirstChild("RedSurfaceLight")
+				or root:FindFirstChild("KillerRedStainAttachment")
+				or root:FindFirstChild("KillerRedStain")
+			) then
+				result = true
+			end
+		end
+	end
+
+	killerCache[player] = { val = result, at = now, team = team, char = char }
+	return result
 end
 
--- ==========================================
--- UI CONSTRUCTION
--- ==========================================
-local gui = Instance.new("ScreenGui")
-gui.Name = "VD_MiniPanel"
-gui.ResetOnSpawn = false
-gui.IgnoreGuiInset = true
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = PlayerGui
+local mobileCached = nil
+local mobileCheckedAt = 0
 
--- Main Panel
-local main = Instance.new("Frame")
-main.Name = "Main"
-main.Size = UDim2.fromOffset(316, 405)
-main.Position = UDim2.new(0.5, -158, 0.5, -202)
-main.BackgroundColor3 = Theme.Bg
-main.BorderSizePixel = 0
-main.ClipsDescendants = true
-main.Parent = gui
-Instance.new("UICorner", main).CornerRadius = UDim.new(0, 14)
+local function isMobile()
+	local now = os.clock()
+	if mobileCached ~= nil and (now - mobileCheckedAt) < 5 then
+		return mobileCached
+	end
+	mobileCheckedAt = now
 
-local mainScale = Instance.new("UIScale")
-mainScale.Scale = 1
-mainScale.Parent = main
+	local platform = LocalPlayer and LocalPlayer:GetAttribute("platform")
+	if platform == "PC" or platform == "Console" then
+		mobileCached = false
+		return false
+	end
+	if platform == "Mobile" then
+		mobileCached = true
+		return true
+	end
 
-local mainStroke = Instance.new("UIStroke")
-mainStroke.Color = Theme.Stroke
-mainStroke.Transparency = 0.35
-mainStroke.Thickness = 1.2
-mainStroke.Parent = main
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+		mobileCached = true
+		return true
+	end
 
--- Header
-local top = Instance.new("Frame")
-top.Name = "Header"
-top.Size = UDim2.new(1, 0, 0, 48)
-top.BackgroundColor3 = Theme.Header
-top.BorderSizePixel = 0
-top.Parent = main
+	local playerGui = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+	if playerGui and UserInputService.TouchEnabled then
+		local survMob = playerGui:FindFirstChild("Survivor-mob")
+		local killerMob = playerGui:FindFirstChild("Slasher-mob")
+		if (survMob and survMob:IsA("ScreenGui") and survMob.Enabled)
+			or (killerMob and killerMob:IsA("ScreenGui") and killerMob.Enabled)
+		then
+			mobileCached = true
+			return true
+		end
+	end
 
-local topCorner = Instance.new("UICorner")
-topCorner.CornerRadius = UDim.new(0, 14)
-topCorner.Parent = top
-
--- Square off bottom corners of header
-local topCover = Instance.new("Frame")
-topCover.Size = UDim2.new(1, 0, 0, 12)
-topCover.Position = UDim2.new(0, 0, 1, -12)
-topCover.BackgroundColor3 = Theme.Header
-topCover.BorderSizePixel = 0
-topCover.Parent = top
-
-local topDivider = Instance.new("Frame")
-topDivider.Size = UDim2.new(1, 0, 0, 1)
-topDivider.Position = UDim2.new(0, 0, 1, -1)
-topDivider.BackgroundColor3 = Theme.Border
-topDivider.BackgroundTransparency = 0.35
-topDivider.BorderSizePixel = 0
-topDivider.Parent = top
-
--- Brand Badge in Header
-local badge = Instance.new("Frame")
-badge.Size = UDim2.fromOffset(28, 28)
-badge.Position = UDim2.new(0, 12, 0.5, -14)
-badge.BackgroundColor3 = Theme.Accent
-badge.BorderSizePixel = 0
-badge.Parent = top
-Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 8)
-
-local badgeGrad = Instance.new("UIGradient")
-badgeGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(165, 125, 255)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(102, 62, 224)),
-})
-badgeGrad.Rotation = 45
-badgeGrad.Parent = badge
-
-local badgeText = Instance.new("TextLabel")
-badgeText.Size = UDim2.fromScale(1, 1)
-badgeText.BackgroundTransparency = 1
-badgeText.Font = Enum.Font.GothamBold
-badgeText.Text = "VD"
-badgeText.TextColor3 = Color3.new(1, 1, 1)
-badgeText.TextSize = 11
-badgeText.Parent = badge
-
--- Title & Subtitle
-local title = Instance.new("TextLabel")
-title.BackgroundTransparency = 1
-title.Position = UDim2.fromOffset(48, 8)
-title.Size = UDim2.new(1, -128, 0, 17)
-title.Font = Enum.Font.GothamBold
-title.Text = "VD MINI HUB"
-title.TextColor3 = Theme.TextPrimary
-title.TextSize = 13
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = top
-
-local subtitle = Instance.new("TextLabel")
-subtitle.BackgroundTransparency = 1
-subtitle.Position = UDim2.fromOffset(48, 25)
-subtitle.Size = UDim2.new(1, -128, 0, 14)
-subtitle.Font = Enum.Font.Gotham
-subtitle.Text = "Violence District"
-subtitle.TextColor3 = Theme.TextMuted
-subtitle.TextSize = 10
-subtitle.TextXAlignment = Enum.TextXAlignment.Left
-subtitle.Parent = top
-
--- Header Buttons (Minimize & Close)
-local function makeHeaderBtn(text, xOffset, hoverColor)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.fromOffset(28, 28)
-    btn.Position = UDim2.new(1, xOffset, 0.5, -14)
-    btn.BackgroundColor3 = Theme.Surface
-    btn.AutoButtonColor = false
-    btn.Text = text
-    btn.TextColor3 = Theme.TextPrimary
-    btn.TextSize = 16
-    btn.Font = Enum.Font.GothamBold
-    btn.BorderSizePixel = 0
-    btn.Parent = top
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-
-    local btnStroke = Instance.new("UIStroke")
-    btnStroke.Color = Theme.Border
-    btnStroke.Transparency = 0.5
-    btnStroke.Thickness = 1
-    btnStroke.Parent = btn
-
-    track(btn.MouseEnter:Connect(function()
-        tween(btn, 0.14, { BackgroundColor3 = hoverColor })
-    end))
-    track(btn.MouseLeave:Connect(function()
-        tween(btn, 0.14, { BackgroundColor3 = Theme.Surface })
-    end))
-    return btn
+	mobileCached = false
+	return false
 end
 
-local minimizeBtn = makeHeaderBtn("–", -72, Theme.SurfaceHover)
-local closeBtn = makeHeaderBtn("×", -38, Theme.Danger)
+local lobbyCached = nil
+local lobbyCheckedAt = 0
 
--- Tab Bar
-local tabBar = Instance.new("Frame")
-tabBar.Name = "TabBar"
-tabBar.Size = UDim2.new(1, -24, 0, 34)
-tabBar.Position = UDim2.fromOffset(12, 56)
-tabBar.BackgroundColor3 = Theme.Header
-tabBar.BorderSizePixel = 0
-tabBar.Parent = main
-Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 10)
+local function isInLobby()
+	local now = tick()
+	if lobbyCached ~= nil and (now - lobbyCheckedAt) < 0.25 then
+		return lobbyCached
+	end
+	lobbyCheckedAt = now
 
-local tabBarStroke = Instance.new("UIStroke")
-tabBarStroke.Color = Theme.Border
-tabBarStroke.Transparency = 0.5
-tabBarStroke.Thickness = 1
-tabBarStroke.Parent = tabBar
+	if not workspace:FindFirstChild("Map") and not workspace:FindFirstChild("GameMap") then
+		lobbyCached = true
+		return true
+	end
 
-local tabPadding = Instance.new("UIPadding")
-tabPadding.PaddingTop = UDim.new(0, 3)
-tabPadding.PaddingBottom = UDim.new(0, 3)
-tabPadding.PaddingLeft = UDim.new(0, 3)
-tabPadding.PaddingRight = UDim.new(0, 3)
-tabPadding.Parent = tabBar
+	local char = LocalPlayer.Character
+	if char and char.PrimaryPart and char.PrimaryPart.Position.Y > 500 then
+		lobbyCached = true
+		return true
+	end
 
-local tabLayout = Instance.new("UIListLayout")
-tabLayout.FillDirection = Enum.FillDirection.Horizontal
-tabLayout.Padding = UDim.new(0, 4)
-tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-tabLayout.Parent = tabBar
+	local teamName = LocalPlayer.Team and LocalPlayer.Team.Name:lower() or ""
+	if teamName:find("lobby") then
+		lobbyCached = true
+		return true
+	end
 
--- Content Area
-local contentHolder = Instance.new("Frame")
-contentHolder.Name = "ContentHolder"
-contentHolder.Position = UDim2.fromOffset(0, 96)
-contentHolder.Size = UDim2.new(1, 0, 1, -126)
-contentHolder.BackgroundTransparency = 1
-contentHolder.Parent = main
-
--- Footer Bar
-local footer = Instance.new("Frame")
-footer.Name = "Footer"
-footer.Size = UDim2.new(1, 0, 0, 28)
-footer.Position = UDim2.new(0, 0, 1, -28)
-footer.BackgroundColor3 = Theme.Header
-footer.BorderSizePixel = 0
-footer.Parent = main
-
-local footerDivider = Instance.new("Frame")
-footerDivider.Size = UDim2.new(1, 0, 0, 1)
-footerDivider.BackgroundColor3 = Theme.Border
-footerDivider.BackgroundTransparency = 0.45
-footerDivider.BorderSizePixel = 0
-footerDivider.Parent = footer
-
-local statusDot = Instance.new("Frame")
-statusDot.Size = UDim2.fromOffset(7, 7)
-statusDot.Position = UDim2.new(0, 14, 0.5, -3.5)
-statusDot.BackgroundColor3 = Theme.TextMuted
-statusDot.BorderSizePixel = 0
-statusDot.Parent = footer
-Instance.new("UICorner", statusDot).CornerRadius = UDim.new(1, 0)
-
-local footerLabel = Instance.new("TextLabel")
-footerLabel.BackgroundTransparency = 1
-footerLabel.Position = UDim2.fromOffset(27, 0)
-footerLabel.Size = UDim2.new(1, -40, 1, 0)
-footerLabel.Font = Enum.Font.GothamMedium
-footerLabel.Text = "Ready  •  [–] Minimize"
-footerLabel.TextColor3 = Theme.TextMuted
-footerLabel.TextSize = 10
-footerLabel.TextXAlignment = Enum.TextXAlignment.Left
-footerLabel.Parent = footer
-
--- Minimized Floating Icon
-local miniIcon = Instance.new("TextButton")
-miniIcon.Name = "MiniIcon"
-miniIcon.Size = UDim2.fromOffset(50, 50)
-miniIcon.Position = UDim2.new(0, 20, 0.5, -25)
-miniIcon.BackgroundColor3 = Theme.Header
-miniIcon.AutoButtonColor = false
-miniIcon.Text = ""
-miniIcon.Visible = false
-miniIcon.BorderSizePixel = 0
-miniIcon.Parent = gui
-Instance.new("UICorner", miniIcon).CornerRadius = UDim.new(0, 15)
-
-local miniScale = Instance.new("UIScale")
-miniScale.Scale = 1
-miniScale.Parent = miniIcon
-
-local miniStroke = Instance.new("UIStroke")
-miniStroke.Color = Theme.Stroke
-miniStroke.Transparency = 0.15
-miniStroke.Thickness = 1.6
-miniStroke.Parent = miniIcon
-
-local miniGrad = Instance.new("UIGradient")
-miniGrad.Color = ColorSequence.new({
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(45, 34, 74)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 16, 28)),
-})
-miniGrad.Rotation = 135
-miniGrad.Parent = miniIcon
-
-local miniLabel = Instance.new("TextLabel")
-miniLabel.Size = UDim2.fromScale(1, 1)
-miniLabel.BackgroundTransparency = 1
-miniLabel.Font = Enum.Font.GothamBold
-miniLabel.Text = "VD"
-miniLabel.TextColor3 = Theme.TextPrimary
-miniLabel.TextSize = 15
-miniLabel.Parent = miniIcon
-
-local miniStatusDot = Instance.new("Frame")
-miniStatusDot.Size = UDim2.fromOffset(10, 10)
-miniStatusDot.Position = UDim2.new(1, -12, 0, 4)
-miniStatusDot.BackgroundColor3 = Theme.ToggleOff
-miniStatusDot.BorderSizePixel = 0
-miniStatusDot.Parent = miniIcon
-Instance.new("UICorner", miniStatusDot).CornerRadius = UDim.new(1, 0)
-
-local miniDotStroke = Instance.new("UIStroke")
-miniDotStroke.Color = Theme.Bg
-miniDotStroke.Thickness = 1.5
-miniDotStroke.Parent = miniStatusDot
-
-track(miniIcon.MouseEnter:Connect(function()
-    tween(miniScale, 0.15, { Scale = 1.07 })
-end))
-track(miniIcon.MouseLeave:Connect(function()
-    tween(miniScale, 0.15, { Scale = 1 })
-end))
-
--- Status updater (footer + mini icon dot)
-local function updateStatus()
-    local activeCount = 0
-    local keys = { "AutoParry", "AutoSkillCheck", "KillerESP", "SurvivorESP", "ObjectiveESP", "GeneratorESP" }
-    for _, k in ipairs(keys) do
-        if Settings[k] then activeCount += 1 end
-    end
-    local hasActive = activeCount > 0
-    local dotColor = hasActive and Theme.Success or Theme.TextMuted
-    tween(statusDot, 0.18, { BackgroundColor3 = dotColor })
-    tween(miniStatusDot, 0.18, { BackgroundColor3 = hasActive and Theme.Success or Theme.ToggleOff })
-    footerLabel.Text = string.format("%d Active  •  Mode: %s  •  Range: %d st", activeCount, Settings.ParryMode, Settings.ParryRange)
+	lobbyCached = false
+	return false
 end
 
--- Tabs System
-local tabs = {}
-local function createTab(name, order)
-    local btn = Instance.new("TextButton")
-    btn.Name = name .. "Tab"
-    btn.Size = UDim2.new(0.5, -2, 1, 0)
-    btn.BackgroundColor3 = Theme.Accent
-    btn.BackgroundTransparency = 1
-    btn.AutoButtonColor = false
-    btn.Font = Enum.Font.GothamBold
-    btn.Text = name
-    btn.TextColor3 = Theme.TextMuted
-    btn.TextSize = 11
-    btn.BorderSizePixel = 0
-    btn.LayoutOrder = order
-    btn.Parent = tabBar
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-
-    local page = Instance.new("ScrollingFrame")
-    page.Name = name .. "Page"
-    page.Size = UDim2.fromScale(1, 1)
-    page.BackgroundTransparency = 1
-    page.BorderSizePixel = 0
-    page.ScrollBarThickness = 3
-    page.ScrollBarImageColor3 = Theme.Accent
-    page.ScrollBarImageTransparency = 0.25
-    page.CanvasSize = UDim2.fromOffset(0, 0)
-    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    page.Visible = false
-    page.Parent = contentHolder
-
-    local pad = Instance.new("UIPadding")
-    pad.PaddingLeft = UDim.new(0, 12)
-    pad.PaddingRight = UDim.new(0, 12)
-    pad.PaddingTop = UDim.new(0, 4)
-    pad.PaddingBottom = UDim.new(0, 10)
-    pad.Parent = page
-
-    local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 7)
-    layout.SortOrder = Enum.SortOrder.LayoutOrder
-    layout.Parent = page
-
-    local tabObj = { name = name, button = btn, page = page }
-    table.insert(tabs, tabObj)
-
-    track(btn.MouseButton1Click:Connect(function()
-        for _, t in ipairs(tabs) do
-            local selected = (t == tabObj)
-            t.page.Visible = selected
-            tween(t.button, 0.16, {
-                BackgroundTransparency = selected and 0 or 1,
-                TextColor3 = selected and Color3.new(1, 1, 1) or Theme.TextMuted,
-            })
-        end
-    end))
-
-    return page, tabObj
+local function getSafeGuiParent()
+	if type(gethui) == "function" then
+		local ok, gui = pcall(gethui)
+		if ok and typeof(gui) == "Instance" then
+			return gui
+		end
+	end
+	local ok, coreGui = pcall(function()
+		return game:GetService("CoreGui")
+	end)
+	if ok and coreGui then
+		return coreGui
+	end
+	return LocalPlayer:FindFirstChild("PlayerGui") or LocalPlayer:WaitForChild("PlayerGui", 5)
 end
 
-local combatPage, combatTab = createTab("COMBAT", 1)
-local espPage = createTab("ESP", 2)
+--==================================================
+-- State & Logika Inti Auto Skill Check
+--==================================================
+local state = {
+	hitting = false,
+	lastGoal = nil,
+	legitTargetDiff = nil,
+	lastTrapTry = 0,
+	trapSavedClickHold = nil,
+	cachedNestedGui = nil,
+	lastNestedScan = 0,
+	remoteActiveUntil = 0,
+	lastRemoteToken = nil,
+	kingScourgeActive = false,
+	kingScourgeUntil = 0,
+	kingScourgeEvent = nil,
+	lastGenModel = nil,
+	lastGenPoint = nil,
+	lastRepairAt = 0,
+	stuckAnchorSince = 0,
+}
 
--- Activate default tab
-combatTab.page.Visible = true
-combatTab.button.BackgroundTransparency = 0
-combatTab.button.TextColor3 = Color3.new(1, 1, 1)
+local function isGeneratorFinished(genModel)
+	if not genModel or not genModel.Parent then
+		return true
+	end
+	if genModel:GetAttribute("Finished") == true
+		or genModel:GetAttribute("Completed") == true
+		or genModel:GetAttribute("Repaired") == true
+	then
+		return true
+	end
 
--- UI Component Builders
-local function makeSection(parent, text)
-    local holder = Instance.new("Frame")
-    holder.Name = "Section_" .. text
-    holder.Size = UDim2.new(1, 0, 0, 22)
-    holder.BackgroundTransparency = 1
-    holder.Parent = parent
+	local prog = tonumber(genModel:GetAttribute("RepairProgress"))
+		or tonumber(genModel:GetAttribute("Progress"))
+	if prog and prog >= 100 then
+		return true
+	end
 
-    local label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, 0, 1, 0)
-    label.Position = UDim2.fromOffset(2, 2)
-    label.BackgroundTransparency = 1
-    label.Font = Enum.Font.GothamBold
-    label.Text = text
-    label.TextColor3 = Color3.fromRGB(178, 152, 255)
-    label.TextSize = 10
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.Parent = holder
+	if genModel.Parent then
+		local parentProg = tonumber(genModel.Parent:GetAttribute("RepairProgress"))
+			or tonumber(genModel.Parent:GetAttribute("Progress"))
+		if parentProg and parentProg >= 100 then
+			return true
+		end
+	end
 
-    return holder
+	for _, child in ipairs(genModel:GetChildren()) do
+		local childProg = tonumber(child:GetAttribute("RepairProgress"))
+			or tonumber(child:GetAttribute("Progress"))
+		if childProg and childProg >= 100 then
+			return true
+		end
+	end
+
+	return false
 end
 
-local function makeRow(parent, labelText)
-    local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 42)
-    row.BackgroundColor3 = Theme.Surface
-    row.BorderSizePixel = 0
-    row.Parent = parent
-    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 10)
+local function cancelSkillCheckTweens(remoteEvent)
+	if not remoteEvent then
+		return
+	end
+	if type(getconnections) ~= "function" or not (debug and type(debug.getupvalues) == "function") then
+		return
+	end
 
-    local rowStroke = Instance.new("UIStroke")
-    rowStroke.Color = Theme.Border
-    rowStroke.Transparency = 0.6
-    rowStroke.Thickness = 1
-    rowStroke.Parent = row
+	pcall(function()
+		local function scanUpvalues(fn, depth)
+			if not fn or (type(iscclosure) == "function" and iscclosure(fn)) then
+				return
+			end
+			local ok, upvalues = pcall(debug.getupvalues, fn)
+			if not ok or type(upvalues) ~= "table" then
+				return
+			end
+			for _, val in pairs(upvalues) do
+				if typeof(val) == "Instance" and val:IsA("Tween") then
+					pcall(function()
+						val:Cancel()
+					end)
+				elseif depth > 0 and type(val) == "function" then
+					scanUpvalues(val, depth - 1)
+				end
+			end
+		end
 
-    local name = Instance.new("TextLabel")
-    name.BackgroundTransparency = 1
-    name.Position = UDim2.fromOffset(12, 0)
-    name.Size = UDim2.new(1, -120, 1, 0)
-    name.Font = Enum.Font.GothamMedium
-    name.Text = labelText
-    name.TextColor3 = Theme.TextPrimary
-    name.TextSize = 12
-    name.TextXAlignment = Enum.TextXAlignment.Left
-    name.Parent = row
-
-    track(row.MouseEnter:Connect(function()
-        tween(row, 0.14, { BackgroundColor3 = Theme.SurfaceHover })
-    end))
-    track(row.MouseLeave:Connect(function()
-        tween(row, 0.14, { BackgroundColor3 = Theme.Surface })
-    end))
-
-    return row
+		for _, conn in ipairs(getconnections(remoteEvent.OnClientEvent)) do
+			scanUpvalues(conn.Function, 2)
+		end
+	end)
 end
 
-local function makeToggle(parent, labelText, settingKey)
-    local row = makeRow(parent, labelText)
+local function pressSkillCheckInput(forceKeyFallback)
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	local firedMobile = false
 
-    local switchBtn = Instance.new("TextButton")
-    switchBtn.Size = UDim2.fromOffset(44, 22)
-    switchBtn.Position = UDim2.new(1, -56, 0.5, -11)
-    switchBtn.AutoButtonColor = false
-    switchBtn.Text = ""
-    switchBtn.BorderSizePixel = 0
-    switchBtn.Parent = row
-    Instance.new("UICorner", switchBtn).CornerRadius = UDim.new(1, 0)
+	if playerGui and isMobile() then
+		local survMob = playerGui:FindFirstChild("Survivor-mob")
+		local controls = survMob and survMob:FindFirstChild("Controls")
+		local actionBtn = controls and controls:FindFirstChild("action")
 
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.fromOffset(16, 16)
-    knob.Position = UDim2.new(0, 3, 0.5, -8)
-    knob.BackgroundColor3 = Color3.new(1, 1, 1)
-    knob.BorderSizePixel = 0
-    knob.Parent = switchBtn
-    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+		if actionBtn and actionBtn.Visible then
+			if typeof(getconnections) == "function" then
+				pcall(function()
+					local conns = getconnections(actionBtn.MouseButton1Down)
+					if type(conns) == "table" and #conns > 0 then
+						if typeof(firesignal) == "function" then
+							firesignal(actionBtn.MouseButton1Down, 0, 0)
+							firedMobile = true
+							task.delay(0.03, function()
+								pcall(firesignal, actionBtn.MouseButton1Up, 0, 0)
+							end)
+						else
+							for _, conn in ipairs(conns) do
+								conn:Fire(0, 0)
+								firedMobile = true
+							end
+							task.delay(0.03, function()
+								pcall(function()
+									for _, conn in ipairs(getconnections(actionBtn.MouseButton1Up)) do
+										conn:Fire(0, 0)
+									end
+								end)
+							end)
+						end
+					end
+				end)
+			elseif typeof(firesignal) == "function" then
+				pcall(function()
+					firesignal(actionBtn.MouseButton1Down, 0, 0)
+					firedMobile = true
+					task.delay(0.03, function()
+						pcall(firesignal, actionBtn.MouseButton1Up, 0, 0)
+					end)
+				end)
+			end
+		end
+	end
 
-    local function refresh(instant)
-        local enabled = Settings[settingKey]
-        local targetBg = enabled and Theme.Accent or Theme.ToggleOff
-        local targetPos = enabled and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
-        if instant then
-            switchBtn.BackgroundColor3 = targetBg
-            knob.Position = targetPos
-        else
-            tween(switchBtn, 0.18, { BackgroundColor3 = targetBg })
-            tween(knob, 0.18, { Position = targetPos }, Enum.EasingStyle.Quint)
-        end
-        updateStatus()
-    end
+	if firedMobile and not forceKeyFallback then
+		return
+	end
 
-    -- Make entire row clickable via overlay button or switch click
-    track(switchBtn.MouseButton1Click:Connect(function()
-        Settings[settingKey] = not Settings[settingKey]
-        refresh(false)
-    end))
+	local keybind = LocalPlayer:GetAttribute("kb_skillcheck")
+	if keybind == "MouseButton1" and VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+			task.delay(0.04, function()
+				pcall(function()
+					VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+				end)
+			end)
+		end)
+	else
+		local keyCode = Enum.KeyCode.Space
+		if keybind and Enum.KeyCode[keybind] then
+			keyCode = Enum.KeyCode[keybind]
+		end
 
-    refresh(true)
+		if VirtualInputManager then
+			pcall(function()
+				VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+				task.delay(0.02, function()
+					pcall(function()
+						VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+					end)
+				end)
+			end)
+		elseif type(keypress) == "function" and type(keyrelease) == "function" then
+			pcall(function()
+				keypress(keyCode.Value)
+				task.delay(0.02, function()
+					pcall(keyrelease, keyCode.Value)
+				end)
+			end)
+		end
+	end
 end
 
--- ==========================================
--- POPULATE COMBAT TAB
--- ==========================================
-makeSection(combatPage, "AUTOMATION")
-makeToggle(combatPage, "Auto Parry", "AutoParry")
-makeToggle(combatPage, "Auto Skill Check", "AutoSkillCheck")
+local function executeGreatSkillCheck(remoteEvent, isGenerator, fallbackFire)
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	local checkFrame = nil
+	if playerGui then
+		local promptGui = playerGui:FindFirstChild("SkillCheckPromptGui")
+			or playerGui:FindFirstChild("SkillCheckPromptGui-con")
+		checkFrame = promptGui and promptGui:FindFirstChild("Check")
+	end
 
-makeSection(combatPage, "PARRY SETTINGS")
-makeToggle(combatPage, "Draw Range Circle", "DrawCircle")
+	cancelSkillCheckTweens(remoteEvent)
 
--- Parry Distance Stepper
-local rangeRow = makeRow(combatPage, "Parry Distance")
+	if checkFrame then
+		local line = checkFrame:FindFirstChild("Line")
+		local goal = checkFrame:FindFirstChild("Goal")
+		if line and goal then
+			line.Rotation = 109 + goal.Rotation
+		end
+	end
 
-local stepperBox = Instance.new("Frame")
-stepperBox.Size = UDim2.fromOffset(108, 26)
-stepperBox.Position = UDim2.new(1, -120, 0.5, -13)
-stepperBox.BackgroundColor3 = Theme.Header
-stepperBox.BorderSizePixel = 0
-stepperBox.Parent = rangeRow
-Instance.new("UICorner", stepperBox).CornerRadius = UDim.new(0, 8)
+	pressSkillCheckInput()
 
-local stepperStroke = Instance.new("UIStroke")
-stepperStroke.Color = Theme.Border
-stepperStroke.Transparency = 0.5
-stepperStroke.Thickness = 1
-stepperStroke.Parent = stepperBox
+	task.delay(0.14, function()
+		if checkFrame and checkFrame.Parent and checkFrame.Visible then
+			cancelSkillCheckTweens(remoteEvent)
+			checkFrame.Visible = false
 
-local minus = Instance.new("TextButton")
-minus.Size = UDim2.fromOffset(26, 26)
-minus.Position = UDim2.fromOffset(0, 0)
-minus.BackgroundTransparency = 1
-minus.Text = "−"
-minus.Font = Enum.Font.GothamBold
-minus.TextSize = 15
-minus.TextColor3 = Theme.TextPrimary
-minus.Parent = stepperBox
+			local line = checkFrame:FindFirstChild("Line")
+			local goal = checkFrame:FindFirstChild("Goal")
+			if line then
+				line.Rotation = 0
+			end
+			if goal then
+				goal.Rotation = 0
+			end
 
-local rangeValue = Instance.new("TextLabel")
-rangeValue.BackgroundTransparency = 1
-rangeValue.Size = UDim2.new(1, -52, 1, 0)
-rangeValue.Position = UDim2.fromOffset(26, 0)
-rangeValue.Font = Enum.Font.GothamBold
-rangeValue.TextColor3 = Color3.fromRGB(200, 178, 255)
-rangeValue.TextSize = 11
-rangeValue.Parent = stepperBox
+			pcall(function()
+				local mobCheck = playerGui
+					and playerGui:FindFirstChild("Survivor-mob")
+					and playerGui["Survivor-mob"]:FindFirstChild("Controls")
+					and playerGui["Survivor-mob"].Controls:FindFirstChild("action")
+					and playerGui["Survivor-mob"].Controls.action:FindFirstChild("check")
+				if mobCheck then
+					mobCheck.Visible = false
+				end
 
-local plus = Instance.new("TextButton")
-plus.Size = UDim2.fromOffset(26, 26)
-plus.Position = UDim2.new(1, -26, 0, 0)
-plus.BackgroundTransparency = 1
-plus.Text = "+"
-plus.Font = Enum.Font.GothamBold
-plus.TextSize = 15
-plus.TextColor3 = Theme.TextPrimary
-plus.Parent = stepperBox
+				local char = LocalPlayer.Character
+				local soundFolder = char and char:FindFirstChild(isGenerator and "Skillcheck-gen" or "Skillcheck-player")
+				local greatSound = soundFolder and soundFolder:FindFirstChild("Great")
+				if greatSound and greatSound:IsA("Sound") then
+					greatSound.TimePosition = 0
+					greatSound:Play()
+				end
+			end)
 
-local function refreshRange()
-    rangeValue.Text = tostring(Settings.ParryRange) .. " st"
-    updateStatus()
-end
-track(minus.MouseButton1Click:Connect(function()
-    Settings.ParryRange = math.max(6, Settings.ParryRange - 1)
-    refreshRange()
-end))
-track(plus.MouseButton1Click:Connect(function()
-    Settings.ParryRange = math.min(30, Settings.ParryRange + 1)
-    refreshRange()
-end))
-refreshRange()
-
--- Parry Mode Selector
-local modeRow = makeRow(combatPage, "Parry Mode")
-local modeButton = Instance.new("TextButton")
-modeButton.Size = UDim2.fromOffset(86, 26)
-modeButton.Position = UDim2.new(1, -98, 0.5, -13)
-modeButton.BackgroundColor3 = Theme.Accent
-modeButton.AutoButtonColor = false
-modeButton.TextColor3 = Color3.new(1, 1, 1)
-modeButton.Font = Enum.Font.GothamBold
-modeButton.TextSize = 11
-modeButton.BorderSizePixel = 0
-modeButton.Parent = modeRow
-Instance.new("UICorner", modeButton).CornerRadius = UDim.new(0, 8)
-
-track(modeButton.MouseEnter:Connect(function()
-    tween(modeButton, 0.14, { BackgroundColor3 = Theme.AccentDark })
-end))
-track(modeButton.MouseLeave:Connect(function()
-    tween(modeButton, 0.14, { BackgroundColor3 = Theme.Accent })
-end))
-
-local modes = { "Auto", "PC", "Mobile" }
-local function refreshMode()
-    modeButton.Text = Settings.ParryMode
-    updateStatus()
-end
-track(modeButton.MouseButton1Click:Connect(function()
-    local index = table.find(modes, Settings.ParryMode) or 1
-    Settings.ParryMode = modes[index % #modes + 1]
-    refreshMode()
-end))
-refreshMode()
-
--- ==========================================
--- POPULATE ESP TAB
--- ==========================================
-makeSection(espPage, "PLAYERS")
-makeToggle(espPage, "Killer ESP", "KillerESP")
-makeToggle(espPage, "Survivor ESP", "SurvivorESP")
-
-makeSection(espPage, "PLAYER DETAILS")
-makeToggle(espPage, "Name ESP", "NameESP")
-makeToggle(espPage, "Distance ESP", "DistanceESP")
-makeToggle(espPage, "Health ESP", "HealthESP")
-
-makeSection(espPage, "OBJECTIVES")
-makeToggle(espPage, "Objective ESP", "ObjectiveESP")
-makeToggle(espPage, "Generator ESP", "GeneratorESP")
-
--- ==========================================
--- MINIMIZE / RESTORE & DRAGGING
--- ==========================================
-local isMinimized = false
-local isAnimating = false
-
-local function setMinimized(state)
-    if isAnimating or isMinimized == state then return end
-    isAnimating = true
-    isMinimized = state
-
-    if state then
-        local t = tween(mainScale, 0.16, { Scale = 0.85 }, Enum.EasingStyle.Back, Enum.EasingDirection.In)
-        t.Completed:Connect(function()
-            main.Visible = false
-            miniIcon.Visible = true
-            miniScale.Scale = 0.65
-            local pop = tween(miniScale, 0.2, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-            pop.Completed:Connect(function()
-                isAnimating = false
-            end)
-        end)
-    else
-        local t = tween(miniScale, 0.14, { Scale = 0.65 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        t.Completed:Connect(function()
-            miniIcon.Visible = false
-            main.Visible = true
-            mainScale.Scale = 0.88
-            local pop = tween(mainScale, 0.22, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-            pop.Completed:Connect(function()
-                isAnimating = false
-            end)
-        end)
-    end
+			if fallbackFire then
+				pcall(fallbackFire)
+			end
+		end
+	end)
 end
 
-track(minimizeBtn.MouseButton1Click:Connect(function()
-    setMinimized(true)
-end))
+--==================================================
+-- Hook Remote Events (Generator, Healing, King Scourge)
+--==================================================
+pcall(function()
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	if not remotes then
+		return
+	end
 
--- Keybind RightShift (PC shortcut to toggle minimize)
-track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if not gameProcessed and input.KeyCode == Enum.KeyCode.RightShift then
-        setMinimized(not isMinimized)
-    end
-end))
+	-- 1. Generator SkillCheck
+	local genFolder = remotes:FindFirstChild("Generator")
+	local genSkillEvent = genFolder and genFolder:FindFirstChild("SkillCheckEvent")
+	local genResultEvent = genFolder and genFolder:FindFirstChild("SkillCheckResultEvent")
 
--- Drag Main Window
-do
-    local dragging, dragStart, startPos
-    track(top.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPos = main.Position
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            main.Position = UDim2.new(
-                startPos.X.Scale, startPos.X.Offset + delta.X,
-                startPos.Y.Scale, startPos.Y.Offset + delta.Y
-            )
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end))
+	if genSkillEvent and genSkillEvent:IsA("RemoteEvent")
+		and genResultEvent and genResultEvent:IsA("RemoteEvent")
+	then
+		addConnection(genSkillEvent.OnClientEvent:Connect(function(genModel, genPoint, token, targetChar, reqId)
+			if not Config.AutoSkillCheck or isKiller(LocalPlayer) then
+				return
+			end
+
+			local mode = Config.AutoSkillCheckMode or "Great"
+			if mode == "Legit" or mode == "Good" then
+				return
+			end
+
+			local char = LocalPlayer.Character
+			if not char or targetChar ~= char then
+				return
+			end
+
+			local interact = char:FindFirstChild("CheckInterractable")
+			if not interact or not interact:GetAttribute("isRepairing") then
+				return
+			end
+
+			if reqId and interact:GetAttribute("RepairRequestId") ~= reqId then
+				return
+			end
+
+			state.lastRemoteToken = token
+			state.lastGenModel = genModel
+			state.lastGenPoint = genPoint
+
+			local speedAttr = tonumber(char:GetAttribute("skillcheckspeed")) or 1
+			local duration = math.max(1.3 * speedAttr, 0.4)
+			local delayTime = 0.54 + math.clamp(duration * (0.26 + math.random() * 0.14), 0.12, 0.5)
+			state.remoteActiveUntil = tick() + delayTime + 0.35
+
+			task.delay(delayTime, function()
+				if state.lastRemoteToken ~= token then
+					return
+				end
+				if not Config.AutoSkillCheck or isKiller(LocalPlayer) then
+					return
+				end
+				if LocalPlayer.Character ~= char or not char.Parent then
+					return
+				end
+
+				local curInteract = char:FindFirstChild("CheckInterractable")
+				if not curInteract or not curInteract:GetAttribute("isRepairing") then
+					return
+				end
+				if reqId and curInteract:GetAttribute("RepairRequestId") ~= reqId then
+					return
+				end
+
+				if isGeneratorFinished(genModel) then
+					state.remoteActiveUntil = 0
+					return
+				end
+
+				executeGreatSkillCheck(genSkillEvent, true, function()
+					if not isGeneratorFinished(genModel) then
+						genResultEvent:FireServer("success", 1, genModel, genPoint, token, char)
+					end
+				end)
+
+				state.remoteActiveUntil = 0
+			end)
+		end))
+	end
+
+	-- 2. Killer Perk: King Scourge
+	local killerPerks = remotes:FindFirstChild("KillerPerks")
+	local kingScourge = killerPerks and killerPerks:FindFirstChild("kingscourge")
+	local ksStart = kingScourge and kingScourge:FindFirstChild("KingScourgeStart")
+	local ksEnd = kingScourge and kingScourge:FindFirstChild("KingScourgeEnd")
+
+	if ksStart and ksStart:IsA("RemoteEvent") then
+		state.kingScourgeEvent = ksStart
+		addConnection(ksStart.OnClientEvent:Connect(function(_, _, _, _, targetChar)
+			if targetChar == LocalPlayer.Character then
+				state.kingScourgeActive = true
+				state.kingScourgeUntil = tick() + 25
+				state.hitting = false
+				state.lastGoal = nil
+			end
+		end))
+	end
+
+	if ksEnd and ksEnd:IsA("RemoteEvent") then
+		addConnection(ksEnd.OnClientEvent:Connect(function()
+			state.kingScourgeActive = false
+			state.hitting = false
+			state.lastGoal = nil
+		end))
+	end
+
+	-- 3. Healing SkillCheck
+	local healFolder = remotes:FindFirstChild("Healing")
+	local healSkillEvent = healFolder and healFolder:FindFirstChild("SkillCheckEvent")
+	local healResultEvent = healFolder and healFolder:FindFirstChild("SkillCheckResultEvent")
+
+	if healSkillEvent and healSkillEvent:IsA("RemoteEvent")
+		and healResultEvent and healResultEvent:IsA("RemoteEvent")
+	then
+		addConnection(healSkillEvent.OnClientEvent:Connect(function(healTarget, token, targetChar, reqId)
+			if not Config.AutoSkillCheck or isKiller(LocalPlayer) then
+				return
+			end
+
+			local mode = Config.AutoSkillCheckMode or "Great"
+			if mode == "Legit" or mode == "Good" then
+				return
+			end
+
+			local char = LocalPlayer.Character
+			if not char or targetChar ~= char then
+				return
+			end
+
+			local interact = char:FindFirstChild("CheckInterractable")
+			if not interact or not interact:GetAttribute("isHealing") then
+				return
+			end
+
+			if reqId and interact:GetAttribute("HealRequestId") ~= reqId then
+				return
+			end
+
+			state.lastRemoteToken = token
+
+			local speedAttr = tonumber(char:GetAttribute("skillcheckspeed")) or 1
+			local duration = math.max(1.3 * speedAttr, 0.4)
+			local delayTime = 0.54 + math.clamp(duration * (0.26 + math.random() * 0.14), 0.12, 0.5)
+			state.remoteActiveUntil = tick() + delayTime + 0.35
+
+			task.delay(delayTime, function()
+				if state.lastRemoteToken ~= token then
+					return
+				end
+				if not Config.AutoSkillCheck or isKiller(LocalPlayer) then
+					return
+				end
+				if LocalPlayer.Character ~= char or not char.Parent then
+					return
+				end
+
+				local curInteract = char:FindFirstChild("CheckInterractable")
+				if not curInteract or not curInteract:GetAttribute("isHealing") then
+					return
+				end
+				if reqId and curInteract:GetAttribute("HealRequestId") ~= reqId then
+					return
+				end
+
+				executeGreatSkillCheck(healSkillEvent, false, function()
+					healResultEvent:FireServer("success", 1, healTarget, token, char)
+				end)
+
+				state.remoteActiveUntil = 0
+			end)
+		end))
+	end
+end)
+
+--==================================================
+-- Loop Utama Per-Frame (Anti-Stuck, Trap Escape, GUI Skill Check)
+--==================================================
+local function stepAutoSkillCheck()
+	if (not Config.AutoSkillCheck and not Config.AutoBearTrapEscape) or isKiller(LocalPlayer) then
+		return
+	end
+
+	local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+	if not playerGui then
+		return
+	end
+
+	local char = LocalPlayer.Character
+
+	-- 1. Anti-Stuck Generator Anchor Recovery
+	if Config.AutoSkillCheck and char and char.Parent and not isInLobby() then
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		local interact = char:FindFirstChild("CheckInterractable")
+		local isRepairing = interact and interact:GetAttribute("isRepairing") == true
+		local now = tick()
+
+		if isRepairing then
+			state.lastRepairAt = now
+		end
+
+		local humanoid = char:FindFirstChildOfClass("Humanoid")
+		local hasDoingAction = hrp ~= nil and CollectionService:HasTag(hrp, "doing action")
+		local isLocked = (hrp ~= nil and hrp.Anchored)
+			or (humanoid ~= nil and humanoid.WalkSpeed < 2)
+			or hasDoingAction
+
+		if hrp and isLocked then
+			local genFinished = state.lastGenModel ~= nil and isGeneratorFinished(state.lastGenModel)
+			local recentRepair = (now - (state.lastRepairAt or 0)) < 8
+			local tryingToMove = (humanoid ~= nil and humanoid.MoveDirection.Magnitude > 0.1)
+				or UserInputService:IsKeyDown(Enum.KeyCode.W)
+				or UserInputService:IsKeyDown(Enum.KeyCode.A)
+				or UserInputService:IsKeyDown(Enum.KeyCode.S)
+				or UserInputService:IsKeyDown(Enum.KeyCode.D)
+			local holdingLMB = (not isMobile())
+				and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+
+			local shouldUnstuck = (state.lastGenModel ~= nil and (genFinished or not isRepairing))
+				or (recentRepair and not isRepairing)
+				or (recentRepair and tryingToMove and (genFinished or not holdingLMB))
+
+			if shouldUnstuck then
+				local busyOther = char:GetAttribute("IsHooked") == true
+					or char:GetAttribute("IsCarried") == true
+					or char:GetAttribute("Trapped") == true
+					or char:GetAttribute("Knocked") == true
+					or char:GetAttribute("Rooted") == true
+					or char:GetAttribute("Immobile") == true
+					or char:GetAttribute("IsStunned") == true
+					or char:GetAttribute("AC_ServerAnchor") == true
+					or (interact and (
+						interact:GetAttribute("isHealing") == true
+						or interact:GetAttribute("isExiting") == true
+						or interact:GetAttribute("isVaulting") == true
+						or interact:GetAttribute("isDroppingPallet") == true
+						or interact:GetAttribute("isSliding") == true
+						or interact:GetAttribute("isUnhooking") == true
+					))
+
+				if not busyOther then
+					local threshold = (genFinished or not isRepairing) and 0.3 or 0.55
+					if state.stuckAnchorSince == 0 then
+						state.stuckAnchorSince = now
+					elseif (now - state.stuckAnchorSince) >= threshold then
+						state.stuckAnchorSince = 0
+						pcall(function()
+							if isRepairing and interact then
+								local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+								local genFolder = remotes and remotes:FindFirstChild("Generator")
+								local repairEvent = genFolder and genFolder:FindFirstChild("RepairEvent")
+								if repairEvent and state.lastGenPoint then
+									repairEvent:FireServer(
+										state.lastGenPoint,
+										false,
+										nil,
+										interact:GetAttribute("RepairRequestId"),
+										char
+									)
+								end
+								interact:SetAttribute("isRepairing", false)
+							end
+
+							hrp.Anchored = false
+							if CollectionService:HasTag(hrp, "doing action") then
+								CollectionService:RemoveTag(hrp, "doing action")
+							end
+							if humanoid then
+								humanoid.AutoRotate = true
+								if humanoid.WalkSpeed < 2 then
+									humanoid.WalkSpeed = 10
+								end
+							end
+						end)
+						state.lastGenModel = nil
+						state.lastGenPoint = nil
+						state.lastRepairAt = 0
+					end
+				end
+			else
+				state.stuckAnchorSince = 0
+			end
+		else
+			state.stuckAnchorSince = 0
+			if not isRepairing and state.lastGenModel ~= nil and (now - (state.lastRepairAt or 0)) >= 2 then
+				state.lastGenModel = nil
+				state.lastGenPoint = nil
+			end
+		end
+	end
+
+	-- 2. Cari SkillCheck GUI
+	local isTrapped = char ~= nil and char:GetAttribute("Trapped") == true
+	local promptGui = playerGui:FindFirstChild("SkillCheckPromptGui")
+		or playerGui:FindFirstChild("SkillCheckPromptGui-con")
+
+	if not promptGui then
+		if state.cachedNestedGui and state.cachedNestedGui.Parent then
+			promptGui = state.cachedNestedGui
+		else
+			local now = tick()
+			if (now - state.lastNestedScan) >= 1.8 then
+				state.lastNestedScan = now
+				local survMob = playerGui:FindFirstChild("Survivor-mob")
+				local survPc = playerGui:FindFirstChild("Survivor")
+				local survCon = playerGui:FindFirstChild("Survivor-con")
+				promptGui = (survMob and survMob:FindFirstChild("SkillCheck", true))
+					or (survPc and survPc:FindFirstChild("SkillCheck", true))
+					or (survCon and survCon:FindFirstChild("SkillCheck", true))
+				state.cachedNestedGui = promptGui
+			end
+		end
+	end
+
+	local checkFrame = promptGui and (
+		promptGui:FindFirstChild("Check")
+		or promptGui:FindFirstChild("MainFrame")
+		or promptGui
+	)
+	local isVisible = checkFrame ~= nil and checkFrame.Visible == true
+
+	-- Kembalikan clickhold setelah bebas dari trap
+	if not isTrapped and state.trapSavedClickHold ~= nil then
+		local prevHold = state.trapSavedClickHold
+		state.trapSavedClickHold = nil
+		pcall(function()
+			LocalPlayer:SetAttribute("clickhold", prevHold)
+		end)
+	end
+
+	-- 3. Auto Bear Trap Escape
+	if Config.AutoBearTrapEscape and isTrapped and not isVisible then
+		local now = tick()
+		if (now - state.lastTrapTry) >= 0.45 then
+			local alreadyFreeing = false
+			for _, barName in ipairs({ "ProgressBar", "TrapProgressBar" }) do
+				local bar = playerGui:FindFirstChild(barName)
+				if bar then
+					local frame = bar:FindFirstChild("Frame", true)
+					local label = frame and frame:FindFirstChildOfClass("TextLabel")
+					if frame and frame.Visible and label and tostring(label.Text):upper():find("FREE") then
+						alreadyFreeing = true
+						break
+					end
+				end
+			end
+
+			local mobAction = playerGui:FindFirstChild("Survivor-mob")
+				and playerGui["Survivor-mob"]:FindFirstChild("Controls")
+				and playerGui["Survivor-mob"].Controls:FindFirstChild("action")
+			local pcPrompts = playerGui:FindFirstChild("pcprompts")
+			local pcTrapPrompt = pcPrompts and pcPrompts:FindFirstChild("beartrapfreeyourself", true)
+			local conPrompts = playerGui:FindFirstChild("consoleprompts")
+			local conTrapPrompt = conPrompts and conPrompts:FindFirstChild("beartrapfreeyourself", true)
+			local hasPrompt = (pcTrapPrompt ~= nil and pcTrapPrompt.Visible == true)
+				or (conTrapPrompt ~= nil and conTrapPrompt.Visible == true)
+
+			if not alreadyFreeing then
+				if mobAction and mobAction.Visible and typeof(firesignal) == "function" then
+					state.lastTrapTry = now
+					pcall(function()
+						firesignal(mobAction.MouseButton1Down, 0, 0)
+					end)
+				elseif hasPrompt then
+					state.lastTrapTry = now
+					if LocalPlayer:GetAttribute("clickhold") ~= true then
+						if state.trapSavedClickHold == nil then
+							state.trapSavedClickHold = LocalPlayer:GetAttribute("clickhold") == true
+						end
+						pcall(function()
+							LocalPlayer:SetAttribute("clickhold", true)
+						end)
+					end
+
+					local interactKey = LocalPlayer:GetAttribute("kb_interact") or "MouseButton1"
+					if interactKey == "MouseButton1" and VirtualInputManager then
+						pcall(function()
+							VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+							task.delay(0.04, function()
+								pcall(function()
+									VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+								end)
+							end)
+						end)
+					elseif interactKey == "MouseButton2" and VirtualInputManager then
+						pcall(function()
+							VirtualInputManager:SendMouseButtonEvent(0, 0, 1, true, game, 1)
+							task.delay(0.04, function()
+								pcall(function()
+									VirtualInputManager:SendMouseButtonEvent(0, 0, 1, false, game, 1)
+								end)
+							end)
+						end)
+					elseif Enum.KeyCode[interactKey] and VirtualInputManager then
+						local kc = Enum.KeyCode[interactKey]
+						pcall(function()
+							VirtualInputManager:SendKeyEvent(true, kc, false, game)
+							task.delay(0.04, function()
+								pcall(function()
+									VirtualInputManager:SendKeyEvent(false, kc, false, game)
+								end)
+							end)
+						end)
+					end
+				end
+			end
+		end
+	end
+
+	-- 4. Reset state ketika GUI Skill Check tidak tampil
+	if not isVisible then
+		state.hitting = false
+		state.lastGoal = nil
+		state.legitTargetDiff = nil
+
+		if state.kingScourgeActive then
+			local interact = char and char:FindFirstChild("CheckInterractable")
+			local isRepairing = interact and interact:GetAttribute("isRepairing") == true
+			if (not isRepairing) or (tick() > (state.kingScourgeUntil or 0)) then
+				state.kingScourgeActive = false
+			end
+		end
+		return
+	end
+
+	-- 5. Eksekusi Skill Check Berbasis Rotasi GUI
+	local trapGoal = checkFrame:FindFirstChild("TrapGoal")
+	local trapPerfect = checkFrame:FindFirstChild("TrapPerfect")
+	local isTrapCheck = isTrapped
+		or (trapGoal ~= nil and trapGoal.Visible == true)
+		or (trapPerfect ~= nil and trapPerfect.Visible == true)
+
+	if not isTrapCheck and not Config.AutoSkillCheck then
+		return
+	end
+	if not isTrapCheck and tick() < state.remoteActiveUntil then
+		return
+	end
+
+	local line = checkFrame:FindFirstChild("Line", true)
+	local goal = (trapPerfect and trapPerfect.Visible and trapPerfect)
+		or (trapGoal and trapGoal.Visible and trapGoal)
+		or checkFrame:FindFirstChild("Goal", true)
+
+	if not line or not goal then
+		return
+	end
+
+	local lineRot = line.Rotation
+	local goalRot = goal.Rotation
+
+	if state.lastGoal and math.abs(goalRot - state.lastGoal) > 1 then
+		state.hitting = false
+		state.legitTargetDiff = nil
+	end
+
+	local diff = lineRot - goalRot
+	local mode = Config.AutoSkillCheckMode or "Great"
+
+	-- Mode Legit / Good (tanpa snap jarum)
+	if not isTrapCheck and (mode == "Legit" or mode == "Good") then
+		if not state.legitTargetDiff then
+			if mode == "Good" then
+				state.legitTargetDiff = 121 + math.random() * 26
+			elseif math.random() < 0.25 then
+				state.legitTargetDiff = 104.5 + math.random() * 8.5
+			else
+				state.legitTargetDiff = 121 + math.random() * 26
+			end
+		end
+
+		if not state.hitting and diff >= state.legitTargetDiff and diff <= 156 then
+			state.hitting = true
+			state.lastGoal = goalRot
+			state.legitTargetDiff = nil
+			pressSkillCheckInput(false)
+		end
+		return
+	end
+
+	-- Mode Great / Trap / King Scourge
+	local inHitWindow = (isTrapCheck and (diff >= 99 and diff <= 115.5))
+		or ((not isTrapCheck) and (diff >= 103.5 and diff <= 155))
+
+	if not state.hitting and inHitWindow then
+		state.hitting = true
+		state.lastGoal = goalRot
+
+		if state.kingScourgeActive and state.kingScourgeEvent then
+			cancelSkillCheckTweens(state.kingScourgeEvent)
+		end
+
+		pcall(function()
+			line.Rotation = 109 + goalRot
+		end)
+
+		pressSkillCheckInput(isTrapCheck)
+	end
 end
 
--- Drag & Tap Minimized Icon (membedakan klik biasa vs geser)
-do
-    local dragging, moved, dragStart, startPos
-    track(miniIcon.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            moved = false
-            dragStart = input.Position
-            startPos = miniIcon.Position
-        end
-    end))
-    track(UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            if delta.Magnitude > 6 then
-                moved = true
-            end
-            miniIcon.Position = UDim2.new(
-                startPos.X.Scale, startPos.X.Offset + delta.X,
-                startPos.Y.Scale, startPos.Y.Offset + delta.Y
-            )
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch) then
-            dragging = false
-            if not moved then
-                setMinimized(false)
-            end
-        end
-    end))
-end
-
--- ==========================================
--- GAMEPLAY LOGIC (ORIGINAL FEATURES)
--- ==========================================
-
--- Auto Skill Check: uses the game's own Generator/Healing skill-check remotes.
-local function isKiller()
-    local char = LocalPlayer.Character
-    local team = LocalPlayer.Team
-    if team and string.find(string.lower(team.Name), "killer", 1, true) then
-        return true
-    end
-    if char and (char:GetAttribute("IsKiller") == true
-        or char:GetAttribute("RoundKiller") == true) then
-        return true
-    end
-    return false
-end
-
-local function setupSkillCheck()
-    local remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
-    if not remotes then return end
-
-    local function hook(folderName, isGenerator)
-        local folder = remotes:FindFirstChild(folderName)
-        if not folder then return end
-        local startEvent = folder:FindFirstChild("SkillCheckEvent")
-        local resultEvent = folder:FindFirstChild("SkillCheckResultEvent")
-        if not (startEvent and startEvent:IsA("RemoteEvent")
-            and resultEvent and resultEvent:IsA("RemoteEvent")) then
-            return
-        end
-
-        track(startEvent.OnClientEvent:Connect(function(...)
-            if not Settings.AutoSkillCheck or isKiller() then return end
-            local args = { ... }
-            local character = LocalPlayer.Character
-            if not character then return end
-
-            local requestId
-            local targetCharacter
-            if isGenerator then
-                targetCharacter = args[3]
-                requestId = args[5]
-            else
-                targetCharacter = args[3]
-                requestId = args[4]
-            end
-            if targetCharacter ~= character then return end
-
-            local interactable = character:FindFirstChild("CheckInterractable")
-            if not interactable then return end
-            local activeAttribute = isGenerator and "isRepairing" or "isHealing"
-            local requestAttribute = isGenerator and "RepairRequestId" or "HealRequestId"
-            if interactable:GetAttribute(activeAttribute) ~= true then return end
-            if requestId and interactable:GetAttribute(requestAttribute) ~= requestId then return end
-
-            local token = args[isGenerator and 3 or 2]
-            local target = args[1]
-            local point = args[2]
-
-            task.delay(0.15, function()
-                if not Settings.AutoSkillCheck or LocalPlayer.Character ~= character then return end
-                if not character.Parent or not interactable.Parent then return end
-                if interactable:GetAttribute(activeAttribute) ~= true then return end
-                if requestId and interactable:GetAttribute(requestAttribute) ~= requestId then return end
-
-                if isGenerator then
-                    resultEvent:FireServer("success", 1, target, point, token, character)
-                else
-                    resultEvent:FireServer("success", 1, target, token, character)
-                end
-            end)
-        end))
-    end
-
-    hook("Generator", true)
-    hook("Healing", false)
-end
-
-task.spawn(setupSkillCheck)
-
--- Range circle: a thin translucent cylinder that follows the local character.
-local circlePart
-local previousCircle = workspace:FindFirstChild("VD_ParryRangeCircle")
-if previousCircle then previousCircle:Destroy() end
-local function removeCircle()
-    if circlePart then
-        circlePart:Destroy()
-        circlePart = nil
-    end
-end
-
-local function updateCircle()
-    local character = LocalPlayer.Character
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    if not Settings.DrawCircle or not root then
-        removeCircle()
-        return
-    end
-    if not circlePart then
-        circlePart = Instance.new("Part")
-        circlePart.Name = "VD_ParryRangeCircle"
-        circlePart.Shape = Enum.PartType.Cylinder
-        circlePart.Anchored = true
-        circlePart.CanCollide = false
-        circlePart.CanTouch = false
-        circlePart.CanQuery = false
-        circlePart.Material = Enum.Material.Neon
-        circlePart.Color = Color3.fromRGB(153, 105, 255)
-        circlePart.Transparency = 0.78
-        circlePart.Size = Vector3.new(0.06, Settings.ParryRange * 2, Settings.ParryRange * 2)
-        circlePart.Parent = workspace
-    end
-    circlePart.Size = Vector3.new(0.06, Settings.ParryRange * 2, Settings.ParryRange * 2)
-    circlePart.CFrame = CFrame.new(root.Position - Vector3.new(0, 2.85, 0))
-        * CFrame.Angles(0, 0, math.rad(90))
-end
-
-local function isLocalKiller()
-    local team = LocalPlayer.Team
-    local character = LocalPlayer.Character
-    if team and string.find(string.lower(team.Name), "killer", 1, true) then return true end
-    return character and (character:GetAttribute("IsKiller") == true
-        or character:GetAttribute("RoundKiller") == true) or false
-end
-
-local function isEnemyKiller(player)
-    if player == LocalPlayer or not player.Character then return false end
-    local team = player.Team
-    local character = player.Character
-    if team and string.find(string.lower(team.Name), "killer", 1, true) then return true end
-    if character:GetAttribute("IsKiller") == true
-        or character:GetAttribute("RoundKiller") == true
-        or character:GetAttribute("MorphedKiller") ~= nil
-        or character:GetAttribute("RankedMorphedKiller") ~= nil then
-        return true
-    end
-    return false
-end
-
-local function getParryMode()
-    if Settings.ParryMode ~= "Auto" then return Settings.ParryMode end
-    local platform = LocalPlayer:GetAttribute("platform")
-    if platform == "Mobile" or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled) then
-        return "Mobile"
-    end
-    return "PC"
-end
-
-local function getParryTool(character)
-    local tool = character and (character:FindFirstChild("Parrying Dagger"))
-    if tool then return tool end
-    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-    return backpack and backpack:FindFirstChild("Parrying Dagger")
-end
-
-local parryClient
-local function getParryClient()
-    if parryClient then return parryClient end
-    local modules = ReplicatedStorage:FindFirstChild("Modules")
-    local items = modules and modules:FindFirstChild("Items")
-    local dagger = items and items:FindFirstChild("ParryingDagger")
-    local module = dagger and dagger:FindFirstChild("ParryClient")
-    if module and module:IsA("ModuleScript") then
-        local ok, result = pcall(require, module)
-        if ok and type(result) == "table" then
-            parryClient = result
-        end
-    end
-    return parryClient
-end
-
-local lastParryAt = 0
-local function tryParry()
-    if not Settings.AutoParry or isLocalKiller() then return end
-    local character = LocalPlayer.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    if not character or not humanoid or humanoid.Health <= 0 or not root then return end
-    if character:GetAttribute("ParryCooldown") == true
-        or character:GetAttribute("Parrying") == true
-        or character:GetAttribute("Parry") == true then return end
-    if character:GetAttribute("Knocked") == true
-        or character:GetAttribute("IsCarried") == true
-        or character:GetAttribute("IsHooked") == true then return end
-    if tick() - lastParryAt < 0.65 then return end
-
-    local tool = getParryTool(character)
-    if not tool then return end
-
-    local bestDistance = Settings.ParryRange
-    local bestTarget
-    for _, player in ipairs(Players:GetPlayers()) do
-        if isEnemyKiller(player) then
-            local enemy = player.Character
-            local enemyRoot = enemy and enemy:FindFirstChild("HumanoidRootPart")
-            local enemyHumanoid = enemy and enemy:FindFirstChildOfClass("Humanoid")
-            if enemyRoot and enemyHumanoid and enemyHumanoid.Health > 0 then
-                local distance = (enemyRoot.Position - root.Position).Magnitude
-                if distance <= bestDistance then
-                    local animator = enemyHumanoid:FindFirstChildOfClass("Animator")
-                    if animator then
-                        for _, animationTrack in ipairs(animator:GetPlayingAnimationTracks()) do
-                            local animation = animationTrack.Animation
-                            local trackName = string.lower((animationTrack.Name or "") .. " "
-                                .. (animation and animation.Name or ""))
-                            local attackLike = trackName:find("attack", 1, true)
-                                or trackName:find("swing", 1, true)
-                                or trackName:find("slash", 1, true)
-                                or trackName:find("strike", 1, true)
-                                or trackName:find("stab", 1, true)
-                                or trackName:find("melee", 1, true)
-                            local mode = getParryMode()
-                            local startWindow = (mode == "Mobile") and 0.62 or 0.48
-                            if attackLike and animationTrack.IsPlaying
-                                and animationTrack.TimePosition <= startWindow then
-                                bestDistance = distance
-                                bestTarget = enemyRoot
-                                break
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    if not bestTarget then return end
-    lastParryAt = tick()
-
-    local direction = bestTarget.Position - root.Position
-    direction = Vector3.new(direction.X, 0, direction.Z)
-    if direction.Magnitude > 0.05 then
-        root.CFrame = CFrame.lookAt(root.Position, root.Position + direction.Unit)
-    end
-
-    local controller = getParryClient()
-    if controller and type(controller.Parry) == "function" then
-        pcall(function() controller:Parry() end)
-        return
-    end
-
-    local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-    local items = remotes and remotes:FindFirstChild("Items")
-    local daggerRemote = items and items:FindFirstChild("Parrying Dagger")
-    local parryRemote = daggerRemote and daggerRemote:FindFirstChild("parry")
-    if parryRemote and parryRemote:IsA("RemoteEvent") then
-        pcall(function() parryRemote:FireServer(character) end)
-    end
-end
-
-track(RunService.Heartbeat:Connect(function()
-    updateCircle()
-    if Settings.AutoParry then
-        tryParry()
-    elseif circlePart and not Settings.DrawCircle then
-        removeCircle()
-    end
+addConnection(RunService.RenderStepped:Connect(function()
+	pcall(stepAutoSkillCheck)
 end))
 
--- ESP: local-only visual overlays.
-local espFolder = Instance.new("Folder")
-espFolder.Name = "VD_ESP_Visuals"
-espFolder.Parent = gui
+--==================================================
+-- Mini UI Kontrol (Opsional, Draggable)
+--==================================================
+local miniGui = nil
+if Config.ShowMiniUI then
+	local parent = getSafeGuiParent()
+	if parent then
+		local old = parent:FindFirstChild("VD_AutoSkillCheckUI")
+		if old then
+			pcall(function()
+				old:Destroy()
+			end)
+		end
 
-local playerEsp = {}
-local objectEsp = {}
-local lastEspUpdate = 0
+		miniGui = Instance.new("ScreenGui")
+		miniGui.Name = "VD_AutoSkillCheckUI"
+		miniGui.ResetOnSpawn = false
+		miniGui.IgnoreGuiInset = true
+		miniGui.DisplayOrder = 999
+		miniGui.Parent = parent
 
-local function playerRole(player)
-    local character = player.Character
-    local teamName = player.Team and string.lower(player.Team.Name) or ""
-    if teamName:find("killer", 1, true)
-        or (character and (character:GetAttribute("IsKiller") == true
-            or character:GetAttribute("RoundKiller") == true
-            or character:GetAttribute("MorphedKiller") ~= nil
-            or character:GetAttribute("RankedMorphedKiller") ~= nil)) then
-        return "Killer"
-    end
-    if teamName:find("survivor", 1, true)
-        or teamName:find("runner", 1, true)
-        or (character and (character:GetAttribute("IsSurvivor") == true
-            or character:GetAttribute("RoundSurvivor") == true)) then
-        return "Survivor"
-    end
-    return nil
+		local frame = Instance.new("Frame")
+		frame.Size = UDim2.fromOffset(210, 126)
+		frame.Position = UDim2.new(0, 18, 0.5, -63)
+		frame.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
+		frame.BackgroundTransparency = 0.08
+		frame.BorderSizePixel = 0
+		frame.Active = true
+		frame.Draggable = true
+		frame.Parent = miniGui
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 10)
+		corner.Parent = frame
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(70, 130, 255)
+		stroke.Thickness = 1.4
+		stroke.Parent = frame
+
+		local title = Instance.new("TextLabel")
+		title.Size = UDim2.new(1, -16, 0, 24)
+		title.Position = UDim2.fromOffset(10, 6)
+		title.BackgroundTransparency = 1
+		title.Font = Enum.Font.GothamBold
+		title.TextSize = 13
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.TextColor3 = Color3.fromRGB(235, 242, 255)
+		title.Text = "Auto Skill Check"
+		title.Parent = frame
+
+		local function makeButton(yPos)
+			local btn = Instance.new("TextButton")
+			btn.Size = UDim2.new(1, -16, 0, 26)
+			btn.Position = UDim2.fromOffset(8, yPos)
+			btn.BackgroundColor3 = Color3.fromRGB(28, 34, 52)
+			btn.BorderSizePixel = 0
+			btn.Font = Enum.Font.GothamBold
+			btn.TextSize = 12
+			btn.TextColor3 = Color3.fromRGB(240, 245, 255)
+			btn.Parent = frame
+			local c = Instance.new("UICorner")
+			c.CornerRadius = UDim.new(0, 7)
+			c.Parent = btn
+			return btn
+		end
+
+		local toggleBtn = makeButton(34)
+		local modeBtn = makeButton(64)
+		local trapBtn = makeButton(94)
+
+		local modes = { "Great", "Legit", "Good" }
+		local modeIndex = 1
+
+		local function refreshUI()
+			toggleBtn.Text = "Skill Check: " .. (Config.AutoSkillCheck and "ON" or "OFF")
+			toggleBtn.BackgroundColor3 = Config.AutoSkillCheck
+				and Color3.fromRGB(32, 130, 85)
+				or Color3.fromRGB(120, 42, 52)
+
+			modeBtn.Text = "Mode: " .. tostring(Config.AutoSkillCheckMode)
+
+			trapBtn.Text = "Bear Trap Escape: " .. (Config.AutoBearTrapEscape and "ON" or "OFF")
+			trapBtn.BackgroundColor3 = Config.AutoBearTrapEscape
+				and Color3.fromRGB(45, 105, 175)
+				or Color3.fromRGB(60, 64, 80)
+		end
+
+		toggleBtn.Activated:Connect(function()
+			Config.AutoSkillCheck = not Config.AutoSkillCheck
+			refreshUI()
+		end)
+
+		modeBtn.Activated:Connect(function()
+			modeIndex = (modeIndex % #modes) + 1
+			Config.AutoSkillCheckMode = modes[modeIndex]
+			refreshUI()
+		end)
+
+		trapBtn.Activated:Connect(function()
+			Config.AutoBearTrapEscape = not Config.AutoBearTrapEscape
+			refreshUI()
+		end)
+
+		refreshUI()
+	end
 end
 
-local function clearPlayerEsp(player)
-    local data = playerEsp[player]
-    if not data then return end
-    if data.billboard then data.billboard:Destroy() end
-    if data.highlight then data.highlight:Destroy() end
-    playerEsp[player] = nil
+--==================================================
+-- Cleanup
+--==================================================
+_G.VD_AutoSkillCheckCleanup = function()
+	for _, conn in ipairs(Connections) do
+		pcall(function()
+			if conn and conn.Disconnect then
+				conn:Disconnect()
+			end
+		end)
+	end
+	table.clear(Connections)
+	if miniGui and miniGui.Parent then
+		pcall(function()
+			miniGui:Destroy()
+		end)
+	end
+	miniGui = nil
 end
-
-local function createPlayerEsp(player)
-    if player == LocalPlayer or playerEsp[player] then return end
-    local character = player.Character
-    if not character then return end
-    local root = character:FindFirstChild("HumanoidRootPart")
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
-    if not root or not humanoid then return end
-
-    local highlight = Instance.new("Highlight")
-    highlight.Name = "VD_PlayerHighlight"
-    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-    highlight.FillTransparency = 0.78
-    highlight.OutlineTransparency = 0.08
-    highlight.Adornee = character
-    highlight.Parent = espFolder
-
-    local billboard = Instance.new("BillboardGui")
-    billboard.Name = "VD_PlayerInfo"
-    billboard.Adornee = root
-    billboard.Size = UDim2.fromOffset(170, 58)
-    billboard.StudsOffset = Vector3.new(0, 3.2, 0)
-    billboard.AlwaysOnTop = true
-    billboard.Parent = espFolder
-
-    local text = Instance.new("TextLabel")
-    text.Name = "Info"
-    text.Size = UDim2.fromScale(1, 1)
-    text.BackgroundTransparency = 1
-    text.Font = Enum.Font.GothamBold
-    text.TextSize = 11
-    text.TextStrokeTransparency = 0.35
-    text.TextWrapped = true
-    text.Parent = billboard
-
-    playerEsp[player] = {
-        character = character,
-        highlight = highlight,
-        billboard = billboard,
-        text = text,
-    }
-end
-
-local function isMatchingObject(instance, mode)
-    local name = string.lower(instance.Name)
-    if mode == "Generator" then
-        return name:find("generator", 1, true) ~= nil
-            or name:find("gen_", 1, true) ~= nil
-    end
-    return name:find("objective", 1, true) ~= nil
-        or name:find("exitgate", 1, true) ~= nil
-        or name:find("exit_gate", 1, true) ~= nil
-        or name:find("switch", 1, true) ~= nil
-end
-
-local function getObjectAdornee(instance)
-    if instance:IsA("Model") then
-        return instance, instance.PrimaryPart or instance:FindFirstChildWhichIsA("BasePart", true)
-    elseif instance:IsA("BasePart") then
-        if instance.Parent and instance.Parent:IsA("Model")
-            and isMatchingObject(instance.Parent, "Objective") then
-            return nil, nil
-        end
-        return instance, instance
-    end
-    return nil, nil
-end
-
-local function clearObjectEsp(instance)
-    local data = objectEsp[instance]
-    if not data then return end
-    if data.billboard then data.billboard:Destroy() end
-    if data.highlight then data.highlight:Destroy() end
-    objectEsp[instance] = nil
-end
-
-local function refreshObjectEsp()
-    local wanted = {}
-    if Settings.ObjectiveESP or Settings.GeneratorESP then
-        for _, instance in ipairs(workspace:GetDescendants()) do
-            if instance:IsA("Model") or instance:IsA("BasePart") then
-                local generator = Settings.GeneratorESP and isMatchingObject(instance, "Generator")
-                local objective = Settings.ObjectiveESP and isMatchingObject(instance, "Objective")
-                if generator or objective then
-                    local target, part = getObjectAdornee(instance)
-                    if target and part then
-                        wanted[target] = generator and "Generator" or "Objective"
-                    end
-                end
-            end
-        end
-    end
-
-    for instance in pairs(objectEsp) do
-        if not wanted[instance] or not instance.Parent then
-            clearObjectEsp(instance)
-        end
-    end
-
-    for instance, kind in pairs(wanted) do
-        if not objectEsp[instance] then
-            local target, part = getObjectAdornee(instance)
-            if target and part then
-                local highlight = Instance.new("Highlight")
-                highlight.Name = "VD_ObjectHighlight"
-                highlight.Adornee = target
-                highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                highlight.FillTransparency = 0.82
-                highlight.OutlineTransparency = 0.05
-                highlight.FillColor = kind == "Generator"
-                    and Color3.fromRGB(255, 190, 75)
-                    or Color3.fromRGB(90, 220, 255)
-                highlight.OutlineColor = highlight.FillColor
-                highlight.Parent = espFolder
-
-                local billboard = Instance.new("BillboardGui")
-                billboard.Name = "VD_ObjectLabel"
-                billboard.Adornee = part
-                billboard.Size = UDim2.fromOffset(130, 25)
-                billboard.StudsOffset = Vector3.new(0, 2.5, 0)
-                billboard.AlwaysOnTop = true
-                billboard.Parent = espFolder
-
-                local label = Instance.new("TextLabel")
-                label.Size = UDim2.fromScale(1, 1)
-                label.BackgroundTransparency = 1
-                label.Font = Enum.Font.GothamBold
-                label.TextSize = 11
-                label.TextStrokeTransparency = 0.3
-                label.TextColor3 = highlight.FillColor
-                label.Text = kind
-                label.Parent = billboard
-
-                objectEsp[instance] = { highlight = highlight, billboard = billboard }
-            end
-        end
-    end
-end
-
-local function updateEsp()
-    local anyPlayerEsp = Settings.KillerESP or Settings.SurvivorESP
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer then
-            local role = playerRole(player)
-            local shouldShow = anyPlayerEsp and role
-                and ((role == "Killer" and Settings.KillerESP)
-                    or (role == "Survivor" and Settings.SurvivorESP))
-            if not shouldShow then
-                clearPlayerEsp(player)
-            else
-                local data = playerEsp[player]
-                if data and data.character ~= player.Character then
-                    clearPlayerEsp(player)
-                    data = nil
-                end
-                if not data then
-                    createPlayerEsp(player)
-                    data = playerEsp[player]
-                end
-                if data then
-                    local character = player.Character
-                    local root = character and character:FindFirstChild("HumanoidRootPart")
-                    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                    local localRoot = LocalPlayer.Character
-                        and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                    local color = role == "Killer"
-                        and Color3.fromRGB(255, 82, 105)
-                        or Color3.fromRGB(90, 220, 145)
-                    data.highlight.Enabled = true
-                    data.highlight.FillColor = color
-                    data.highlight.OutlineColor = color
-                    data.billboard.Enabled = true
-
-                    local lines = {}
-                    if Settings.NameESP then table.insert(lines, player.DisplayName) end
-                    if Settings.DistanceESP and root and localRoot then
-                        table.insert(lines, tostring(math.floor((root.Position - localRoot.Position).Magnitude + 0.5)) .. " studs")
-                    end
-                    if Settings.HealthESP and humanoid then
-                        table.insert(lines, "HP " .. tostring(math.ceil(humanoid.Health))
-                            .. "/" .. tostring(math.ceil(humanoid.MaxHealth)))
-                    end
-                    if #lines == 0 then table.insert(lines, role) end
-                    data.text.Text = table.concat(lines, "  |  ")
-                    data.text.TextColor3 = color
-                    data.billboard.Enabled = root ~= nil
-                    data.highlight.Enabled = character ~= nil
-                end
-            end
-        end
-    end
-end
-
-track(Players.PlayerRemoving:Connect(clearPlayerEsp))
-track(RunService.Heartbeat:Connect(function()
-    if tick() - lastEspUpdate < 0.35 then return end
-    lastEspUpdate = tick()
-    updateEsp()
-    refreshObjectEsp()
-end))
-
--- Close & Full Cleanup
-track(closeBtn.MouseButton1Click:Connect(function()
-    for _, connection in ipairs(Connections) do
-        pcall(function() connection:Disconnect() end)
-    end
-    removeCircle()
-    for player in pairs(playerEsp) do clearPlayerEsp(player) end
-    for instance in pairs(objectEsp) do clearObjectEsp(instance) end
-    gui:Destroy()
-end))
