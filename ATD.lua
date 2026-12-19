@@ -4839,17 +4839,42 @@ pcall(function()
         return (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart) ~= nil
     end
 
+    -- Satu garis pandang: lewati benda tembus (tidak solid / transparan) dan karakter pemain lain,
+    -- tapi lanjut menembak sinar ke belakangnya supaya tembok di balik benda tembus tetap terdeteksi.
+    local function rayClear(ignore, origin, targetPos)
+        local vec = targetPos - origin
+        if vec.Magnitude <= 1.2 then return true end
+        local filter = { table.unpack(ignore) }
+        local rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        rp.IgnoreWater = true
+        for _ = 1, 8 do
+            rp.FilterDescendantsInstances = filter
+            local hit = workspace:Raycast(origin, vec, rp)
+            if not hit or not hit.Instance then return true end
+            local inst = hit.Instance
+            local passable = (not inst.CanCollide) or inst.Transparency >= 0.9
+            if not passable then
+                local model = inst:FindFirstAncestorOfClass("Model")
+                if model and model:FindFirstChildOfClass("Humanoid") then passable = true end
+            end
+            if not passable then return false end
+            filter[#filter + 1] = inst
+            origin = hit.Position
+            vec = targetPos - origin
+            if vec.Magnitude <= 1.2 then return true end
+        end
+        return false
+    end
+
+    -- Target dianggap terlihat kalau salah satu titik tubuhnya (kepala, badan, kaki) tidak terhalang
     local function lineClear(myChar, targetChar, fromPos, toPos)
         if Settings.lungeLockVisible == false then return true end
         local origin = fromPos + Vector3.new(0, 1.5, 0)
-        local vec = (toPos + Vector3.new(0, 1, 0)) - origin
-        if vec.Magnitude <= 1.2 then return true end
-        rayParams.FilterDescendantsInstances = { myChar, targetChar }
-        local hit = workspace:Raycast(origin, vec, rayParams)
-        if not hit or not hit.Instance then return true end
-        local inst = hit.Instance
-        if not inst.CanCollide or inst.Transparency >= 0.9 then return true end
-        return false
+        local ignore = { myChar, targetChar }
+        return rayClear(ignore, origin, toPos + Vector3.new(0, 1, 0))
+            or rayClear(ignore, origin, toPos + Vector3.new(0, 2.2, 0))
+            or rayClear(ignore, origin, toPos + Vector3.new(0, -1.5, 0))
     end
 
     -- arah kamera datar dan arah gabungan kamera + gerakan
@@ -5001,7 +5026,8 @@ pcall(function()
             local plr = Players:GetPlayerFromCharacter(lockTarget.Parent)
             if plr and validTarget(plr) then
                 local d = Vector3.new(lockTarget.Position.X - root.Position.X, 0, lockTarget.Position.Z - root.Position.Z)
-                if d.Magnitude <= range + 6 and d.Magnitude > 0.2 and camFlat:Dot(d.Unit) >= -0.15 then
+                if d.Magnitude <= range + 6 and d.Magnitude > 0.2 and camFlat:Dot(d.Unit) >= -0.15
+                    and lineClear(char, lockTarget.Parent, root.Position, lockTarget.Position) then
                     target = lockTarget
                 end
             end
