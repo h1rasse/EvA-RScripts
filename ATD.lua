@@ -121,9 +121,12 @@ butcherChainKey = "G",
 butcherChainFOV = 160,
 butcherChainSmooth = 0.25,
 butcherChainPrediction = 0.22,
+lungeLock = false,
+lungeLockRange = 22,
     AutoParry = false,
     DrawCircle = true,
     ParryRange = 18,
+    ParryDebug = false,
     ParryMode = "Auto", -- Auto / PC / Mobile
 
     -- Complete Auto Skill Check (from vd.lua)
@@ -803,6 +806,7 @@ do
     addToggle(combatTab, "Range Circle", "DrawCircle")
     addStepper(combatTab, "Parry Distance", "ParryRange", 6, 30, " st", 1)
     addCycle(combatTab, "Parry Mode", "ParryMode", { "Auto", "PC", "Mobile" })
+addToggle(combatTab, "Parry Debug (Console)", "ParryDebug")
 
     addSection(combatTab, "Skill Check")
     addToggle(combatTab, "Auto Skill Check", "AutoSkillCheck")
@@ -895,6 +899,10 @@ addCycle(aimbotTab, "Chain Key", "butcherChainKey", { "G", "E", "Q", "R", "F" })
 addStepper(aimbotTab, "Chain FOV", "butcherChainFOV", 60, 400, " px", 10)
 addStepper(aimbotTab, "Chain Smooth", "butcherChainSmooth", 0.05, 1.0, "", 0.05)
 addStepper(aimbotTab, "Chain Predict", "butcherChainPrediction", 0, 0.5, "s", 0.02)
+
+addSection(aimbotTab, "Killer Lunge Lock (Hidden)")
+addToggle(aimbotTab, "Lunge Lock", "lungeLock")
+addStepper(aimbotTab, "Lock Range", "lungeLockRange", 8, 40, " st", 2)
 
     selectTab(combatTab)
 
@@ -2311,73 +2319,640 @@ pcall(function()
         return Helpers.isMobile() and "Mobile" or "PC"
     end
 
-    local function getParryTool(character)
-        local tool = character and character:FindFirstChild("Parrying Dagger")
-        if tool then return tool end
-        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-        return backpack and backpack:FindFirstChild("Parrying Dagger")
+    -- =================================================================
+    -- AUTO PARRY (port dari vd.lua)
+    -- Alur: deteksi serangan lewat ID animasi, cek jarak dinamis (ping + kecepatan),
+    -- lalu panggil Parry() pada instance ParryClient milik pemain.
+    -- Cadangan: tombol parry mobile, lalu remote "parry".
+    -- =================================================================
+    local PGENV = (type(getgenv) == "function" and getgenv()) or _G
+
+    local ATTACK_IDS = {
+        ["74968262036854"] = true, ["82666958311998"] = true, ["106987488279654"] = true, ["83333467665074"] = true,
+        ["81642897917718"] = true, ["113691709436161"] = true, ["109162624866997"] = true, ["101636125032002"] = true,
+        ["77081789642514"] = true, ["121216847022485"] = true, ["75618342544502"] = true, ["79310600168078"] = true,
+        ["81963230963908"] = true, ["80411309607666"] = true, ["133963973694098"] = true, ["95934119190708"] = true,
+        ["111920872708571"] = true, ["138720291317243"] = true, ["130593238885843"] = true, ["106871536134254"] = true,
+    }
+    local LUNGE_IDS = {
+        ["127417297154354"] = true, ["93902163029544"] = true, ["84926129581106"] = true, ["113255068724446"] = true,
+        ["117042998468241"] = true, ["129918027564423"] = true, ["135002183282873"] = true, ["105374834496520"] = true,
+        ["115244153053858"] = true, ["129626174716003"] = true, ["125430111937587"] = true,
+    }
+    local NON_ATTACK_IDS = {
+        ["100014992013740"] = true, ["75613723058031"] = true,
+        ["86213737463907"] = true, ["100395868673407"] = true, ["98163597193511"] = true,
+    }
+    local learnedAttack = {}
+    local learnedMoves = {}
+    local SKIP_WORDS = {
+        "lungehold", "charge", "windup", "hold", "aim", "spear", "javelin", "lance", "pierce",
+        "reverie", "throw", "toss", "bottle", "vial", "potion", "poison", "toxic", "gas", "flask",
+        "acid", "inject", "summon", "syringe", "plague", "zombie", "revive", "trap", "place",
+        "reload", "equip", "draw", "sheath", "drink", "cast", "channel", "prep", "ready",
+        "ability", "skill", "stun", "vault", "break", "kick", "pick", "carry", "drop", "hook",
+        "wipe", "clean", "cooldown", "recover", "miss", "fatigue", "emote", "idle", "walk", "run",
+        "roar", "scream", "laugh", "blink", "teleport", "uncloak", "cloak", "stalk", "pursuit",
+        "pallet", "generator", "window", "locker", "closet", "search", "frenzy", "start", "into",
+    }
+
+    -- Pelajari ID animasi serangan dan gerakan non-serangan dari modul game
+    task.spawn(function()
+        pcall(function()
+            local mods = ReplicatedStorage:WaitForChild("Modules", 15)
+            local killers = mods and mods:FindFirstChild("Killers")
+            if not killers then return end
+            local moves = killers:FindFirstChild("Moves")
+            if moves and moves:IsA("ModuleScript") then
+                local ok, data = pcall(require, moves)
+                if ok and type(data) == "table" then
+                    for _, group in pairs(data) do
+                        if type(group) == "table" then
+                            for _, v in pairs(group) do
+                                local id = tostring(v):match("%d+")
+                                if id then learnedMoves[id] = true end
+                            end
+                        end
+                    end
+                end
+            end
+            local swing = killers:FindFirstChild("SwingVisuals")
+            if swing and swing:IsA("ModuleScript") then
+                local m = require(swing)
+                if type(m) == "table" and type(m.attach) == "function" then
+                    m._evaOrigAttach = m._evaOrigAttach or m.attach
+                    local orig = m._evaOrigAttach
+                    m.attach = function(self, cfg, ...)
+                        if type(cfg) == "table" and type(cfg.animations) == "table" then
+                            for key in pairs(cfg.animations) do
+                                local id = tostring(key):match("%d+")
+                                if id and not learnedMoves[id] then learnedAttack[id] = true end
+                            end
+                        end
+                        return orig(self, cfg, ...)
+                    end
+                end
+            end
+        end)
+    end)
+
+    -- Klasifikasi satu animasi: (serangan, lunge)
+    local function classifyTrack(trackObj)
+        if not trackObj or not trackObj.IsPlaying then return false, false end
+        local length = trackObj.Length or 0
+        local pos = trackObj.TimePosition or 0
+        local anim = trackObj.Animation
+        local id = anim and anim.AnimationId and anim.AnimationId:match("%d+") or nil
+        if id and NON_ATTACK_IDS[id] then return false, false end
+        if id and LUNGE_IDS[id] then
+            return pos <= 0.72, pos <= 0.72
+        end
+        if trackObj.Looped then return false, false end
+        if pos > 0.42 or (length > 0.35 and pos > length * 0.62) then return false, false end
+        if id then
+            if learnedMoves[id] then return false, false end
+            if ATTACK_IDS[id] or learnedAttack[id] then return true, false end
+        end
+        local name = ((trackObj.Name or "") .. " " .. (anim and anim.Name or "")):lower()
+        if name:find("lungehold", 1, true) then return true, true end
+        for _, word in ipairs(SKIP_WORDS) do
+            if name:find(word, 1, true) then return false, false end
+        end
+        if name:find("attack") or name:find("swing") or name:find("slash") or name:find("strike")
+            or name:find("stab") or name:find("melee") or name:find("greatsword") or name:find("cleave")
+            or name:find("punch") or name:find("fist") or name:find("tony") or name:find("cobra")
+            or name:find("alex") or name:find("jab") or name:find("uppercut") then
+            return true, false
+        end
+        return false, false
     end
 
-    local parryClient = nil
-    local function getParryClient()
-        if parryClient then return parryClient end
-        local modules = ReplicatedStorage:FindFirstChild("Modules")
-        local items = modules and modules:FindFirstChild("Items")
-        local dagger = items and items:FindFirstChild("ParryingDagger")
-        local module = dagger and dagger:FindFirstChild("ParryClient")
-        if module and module:IsA("ModuleScript") then
-            local ok, result = pcall(require, module)
-            if ok and type(result) == "table" then parryClient = result end
+    -- Ping (detik), di-cache 0.5 detik
+    local pingValue, pingAt = 0.08, 0
+    local function getPing()
+        local now = tick()
+        if now - pingAt < 0.5 then return pingValue end
+        pingAt = now
+        local value
+        pcall(function()
+            local item = game:GetService("Stats").Network.ServerStatsItem["Data Ping"]
+            local v = item:GetValue()
+            if type(v) == "number" and v > 0 and v < 1000 then value = v / 1000 end
+        end)
+        pcall(function()
+            if type(LocalPlayer.GetNetworkPing) == "function" then
+                local v = LocalPlayer:GetNetworkPing()
+                if type(v) == "number" and v > 0 and v < 0.6 then
+                    local doubled = v * 2
+                    if not value or doubled > value then value = doubled end
+                end
+            end
+        end)
+        if value then pingValue = math.clamp(value, 0.02, 0.6) end
+        return pingValue
+    end
+
+    -- Instance ParryClient milik pemain (tabel dengan parryEvent)
+    local parryObj = nil
+    local parryHooked = false
+    local function validParryObj(obj, char)
+        return type(obj) == "table" and rawget(obj, "parryEvent") ~= nil
+            and obj.tool ~= nil and obj.tool.Parent ~= nil
+            and (not char or obj.character == char)
+    end
+    PGENV.EVA_ParrySeen = function(obj)
+        if type(obj) == "table" and rawget(obj, "parryEvent") then parryObj = obj end
+    end
+
+    local function ensureParryHook()
+        if parryHooked then return true end
+        pcall(function()
+            local mods = ReplicatedStorage:FindFirstChild("Modules")
+            local items = mods and mods:FindFirstChild("Items")
+            local dagger = items and items:FindFirstChild("ParryingDagger")
+            local client = dagger and dagger:FindFirstChild("ParryClient")
+            if not client then return end
+            local mod = require(client)
+            if type(mod) ~= "table" then return end
+            local function seen(obj)
+                local cb = PGENV.EVA_ParrySeen
+                if cb then pcall(cb, obj) end
+            end
+            if type(mod.new) == "function" then
+                mod._evaOrigNew = mod._evaOrigNew or mod.new
+                local orig = mod._evaOrigNew
+                mod.new = function(...)
+                    local obj = orig(...)
+                    seen(obj)
+                    return obj
+                end
+            end
+            if type(mod.CanUse) == "function" then
+                mod._evaOrigCanUse = mod._evaOrigCanUse or mod.CanUse
+                local orig = mod._evaOrigCanUse
+                mod.CanUse = function(self, ...)
+                    seen(self)
+                    return orig(self, ...)
+                end
+            end
+            if type(mod.Parry) == "function" then
+                mod._evaOrigParry = mod._evaOrigParry or mod.Parry
+                local orig = mod._evaOrigParry
+                mod.Parry = function(self, ...)
+                    seen(self)
+                    return orig(self, ...)
+                end
+            end
+            parryHooked = true
+        end)
+        return parryHooked
+    end
+
+    local lastParryObjScan = 0
+    local function getParryObj()
+        local char = LocalPlayer.Character
+        if parryObj and not validParryObj(parryObj, char) then parryObj = nil end
+        if parryObj then return parryObj end
+        local now = tick()
+        if now - lastParryObjScan < 0.5 then return nil end
+        lastParryObjScan = now
+        if type(getconnections) == "function" and debug and type(debug.getupvalues) == "function" then
+            pcall(function()
+                local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+                local items = remotes and remotes:FindFirstChild("Items")
+                local dagger = items and items:FindFirstChild("Parrying Dagger")
+                local result = dagger and dagger:FindFirstChild("parryResult")
+                if not (result and result:IsA("RemoteEvent")) then return end
+                for _, conn in ipairs(getconnections(result.OnClientEvent)) do
+                    local fn = conn.Function
+                    if fn and (type(iscclosure) ~= "function" or not iscclosure(fn)) then
+                        local ok, ups = pcall(debug.getupvalues, fn)
+                        if ok and type(ups) == "table" then
+                            for _, up in pairs(ups) do
+                                if type(up) == "table" and rawget(up, "parryEvent") ~= nil
+                                    and rawget(up, "player") == LocalPlayer and validParryObj(up, char) then
+                                    parryObj = up
+                                    return
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
         end
-        return parryClient
+        return parryObj
+    end
+
+    task.spawn(function()
+        local tries = 0
+        while not App.destroyed and not ensureParryHook() do
+            tries = tries + 1
+            task.wait(tries < 15 and 1 or 5)
+        end
+        print("[EVA AutoParry] hook ParryClient: " .. (parryHooked and "aktif" or "tidak ditemukan (pakai cadangan)"))
+    end)
+
+    -- Status cooldown dari server (parryResult)
+    local parryCooldownUntil = 0
+    local parryBroken = false
+    pcall(function()
+        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+        local items = remotes and remotes:FindFirstChild("Items")
+        local dagger = items and items:FindFirstChild("Parrying Dagger")
+        local result = dagger and dagger:FindFirstChild("parryResult")
+        if result and result:IsA("RemoteEvent") then
+            track(result.OnClientEvent:Connect(function(_, cd, broken, reset, owner)
+                if owner ~= LocalPlayer.Character then return end
+                if reset == true then parryCooldownUntil = 0; parryBroken = false; return end
+                if broken == true then parryBroken = true; return end
+                local n = tonumber(cd)
+                if n and n > 0 then parryCooldownUntil = tick() + n end
+            end))
+        end
+    end)
+
+    local function getParryTool(character)
+        if character then
+            local tool = character:FindFirstChild("Parrying Dagger")
+            if tool then return tool, true end
+            for _, child in ipairs(character:GetChildren()) do
+                if child:IsA("Tool") then
+                    local n = child.Name:lower()
+                    if n:find("parry", 1, true) or n:find("dagger", 1, true) then return child, true end
+                end
+            end
+        end
+        local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        if backpack then
+            local tool = backpack:FindFirstChild("Parrying Dagger")
+            if tool then return tool, false end
+            for _, child in ipairs(backpack:GetChildren()) do
+                if child:IsA("Tool") then
+                    local n = child.Name:lower()
+                    if n:find("parry", 1, true) or n:find("dagger", 1, true) then return child, false end
+                end
+            end
+        end
+        return nil, false
     end
 
     local lastParryAt = 0
+    local parryLockToken = 0
+
+    -- Siap parry? (port T() dari vd.lua)
+    local function parryReady()
+        local char = LocalPlayer.Character
+        if not char then return false, "tidak ada karakter" end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 1 then return false, "humanoid mati atau darah 1" end
+        if char:GetAttribute("Knocked") == true or char:GetAttribute("IsCarried") == true
+            or char:GetAttribute("IsHooked") == true or char:GetAttribute("Trapped") == true
+            or char:GetAttribute("Dying") == true then return false, "status knocked, carried, hooked, trapped atau dying" end
+        local interact = char:FindFirstChild("CheckInterractable")
+        if interact and (interact:GetAttribute("isVaulting") or interact:GetAttribute("isSliding")
+            or interact:GetAttribute("isDroppingPallet") or interact:GetAttribute("isRepairing")
+            or interact:GetAttribute("isHealing") or interact:GetAttribute("isUnhooking")
+            or interact:GetAttribute("isExiting")) then return false, "sedang aksi (vault, repair, heal dll)" end
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if root and CollectionService:HasTag(root, "doing action") then return false, "tag doing action" end
+        if tick() - lastParryAt < 0.45 then return false, "jeda setelah parry terakhir" end
+        local tool = getParryTool(char)
+        if not tool and LocalPlayer:GetAttribute("EquippedItem") ~= "Parrying Dagger" then
+            return false, "Parrying Dagger tidak ditemukan di karakter atau backpack"
+        end
+        if char:GetAttribute("ParryCooldown") == true or char:GetAttribute("Parrying") == true
+            or char:GetAttribute("Parry") == true then return false, "atribut ParryCooldown atau Parrying aktif" end
+        local obj = getParryObj()
+        if obj then
+            if obj.isSilenced then return false, "instance parry: isSilenced" end
+            if obj.isParryOnCooldown then return false, "instance parry: cooldown" end
+            if obj.isParryResolving then return false, "instance parry: sedang resolving" end
+        else
+            if parryBroken then return false, "parry rusak (broken)" end
+            if tick() < parryCooldownUntil then return false, "cooldown dari server" end
+        end
+        return true, "siap"
+    end
+
+    -- Laporan debug ke console (aktifkan lewat toggle Parry Debug)
+    local parryDistance, parryRange
+    local lastParryReport = 0
+    local function parryDebugReport(ready, reason, mobile, root)
+        local now = tick()
+        if now - lastParryReport < 1.5 then return end
+        lastParryReport = now
+        local obj = parryObj
+        print(string.format("[EVA AutoParry] siap=%s (%s) | instance parry=%s | hook=%s | mode=%s | ping=%.0fms",
+            tostring(ready), tostring(reason), tostring(obj ~= nil), tostring(parryHooked),
+            mobile and "Mobile" or "PC", getPing() * 1000))
+        local found = 0
+        for _, player in ipairs(Players:GetPlayers()) do
+            local enemy = player ~= LocalPlayer and player.Character
+            if enemy and Helpers.isKillerPlayer(player, enemy) then
+                found = found + 1
+                local enemyRoot = enemy:FindFirstChild("HumanoidRootPart") or enemy.PrimaryPart
+                local enemyHum = enemy:FindFirstChildOfClass("Humanoid")
+                if enemyRoot and root then
+                    local dist = parryDistance(enemyRoot, root)
+                    local _, equipped = getParryTool(LocalPlayer.Character)
+                    local range = parryRange(enemy, enemyRoot, root, equipped, mobile)
+                    print(string.format("[EVA AutoParry] killer %s jarak=%s jangkauan=%.1f batas=%s",
+                        player.Name, dist and string.format("%.1f", dist) or "beda tinggi", range, tostring(Settings.ParryRange)))
+                    if dist and dist <= 30 then
+                        local animator = enemyHum and enemyHum:FindFirstChildOfClass("Animator")
+                        local n = 0
+                        if animator then
+                            for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+                                n = n + 1
+                                if n > 8 then break end
+                                local anim = tr.Animation
+                                local id = anim and tostring(anim.AnimationId):match("%d+") or "?"
+                                local atk, lunge = classifyTrack(tr)
+                                print(string.format("[EVA AutoParry]   anim id=%s nama=%s/%s t=%.2f loop=%s -> serangan=%s lunge=%s",
+                                    id, tostring(tr.Name), tostring(anim and anim.Name), tr.TimePosition or 0,
+                                    tostring(tr.Looped), tostring(atk), tostring(lunge)))
+                            end
+                        end
+                        print("[EVA AutoParry]   atribut IsAttacking=" .. tostring(enemy:GetAttribute("IsAttacking"))
+                            .. " Attacking=" .. tostring(enemy:GetAttribute("Attacking"))
+                            .. " ActionState=" .. tostring(enemy:GetAttribute("ActionState")))
+                    end
+                end
+            end
+        end
+        if found == 0 then print("[EVA AutoParry] tidak ada killer terdeteksi oleh Helpers.isKillerPlayer") end
+    end
+
+    -- Kunci arah menghadap killer selama parry berjalan (port h() dari vd.lua)
+    local SurvivorFacing = nil
+    pcall(function()
+        local mods = ReplicatedStorage:FindFirstChild("Modules")
+        local surv = mods and mods:FindFirstChild("Survivors")
+        local facing = surv and surv:FindFirstChild("SurvivorFacing")
+        if facing then SurvivorFacing = require(facing) end
+    end)
+
+    local function lockFacing(char, root, hum, targetRoot, obj, duration)
+        parryLockToken = parryLockToken + 1
+        local token = parryLockToken
+        local startedAt = tick()
+        local lands = char:GetAttribute("ParryLands") or 0
+        local startHealth = hum and hum.Health or 100
+        if hum then hum.AutoRotate = false end
+        local conn
+        local function release(skipAutoRotate)
+            if conn then conn:Disconnect(); conn = nil end
+            if hum and hum.Parent and not skipAutoRotate then
+                local interact = char:FindFirstChild("CheckInterractable")
+                local busy = interact and (interact:GetAttribute("isVaulting") == true or interact:GetAttribute("isSliding") == true)
+                if not busy then hum.AutoRotate = true end
+            end
+        end
+        conn = RunService.Heartbeat:Connect(function()
+            if token ~= parryLockToken or not root.Parent or not targetRoot.Parent then release(token ~= parryLockToken) return end
+            local elapsed = tick() - startedAt
+            local landed = (char:GetAttribute("ParryLands") or 0) > lands
+            local damaged = hum and hum.Parent and hum.Health < startHealth - 0.5
+            local down = char:GetAttribute("Knocked") == true or char:GetAttribute("IsCarried") == true
+                or char:GetAttribute("IsHooked") == true
+            local active = elapsed < 0.28
+                or (obj and (obj.isParryResolving == true or (obj.parryTrack and obj.parryTrack.IsPlaying)))
+                or char:GetAttribute("Parrying") == true
+            if elapsed < duration and active and not landed and not damaged and not down then
+                local d = targetRoot.Position - root.Position
+                local flat = Vector3.new(d.X, 0, d.Z)
+                if flat.Magnitude > 0.1 then
+                    if SurvivorFacing and SurvivorFacing.request then
+                        pcall(SurvivorFacing.request, root, flat.Unit)
+                    end
+                    root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
+                end
+            else
+                release(false)
+            end
+        end)
+    end
+
+    -- Eksekusi parry (port K()/G() dari vd.lua)
+    local function doParry(targetRoot)
+        local now = tick()
+        if now - lastParryAt < 0.45 then return end
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not char or not root or not hum then return end
+        lastParryAt = now
+
+        local tool, equipped = getParryTool(char)
+        if tool and not equipped and tool:IsA("Tool") then
+            pcall(function() hum:EquipTool(tool) end)
+        end
+
+        -- hadapkan ke killer
+        local dir
+        if targetRoot and targetRoot.Parent then
+            local d = targetRoot.Position - root.Position
+            local flat = Vector3.new(d.X, 0, d.Z)
+            if flat.Magnitude > 0.1 then
+                dir = flat.Unit
+                if SurvivorFacing and SurvivorFacing.request then pcall(SurvivorFacing.request, root, dir) end
+                pcall(function() root.CFrame = CFrame.lookAt(root.Position, root.Position + dir) end)
+            end
+        end
+
+        local mobile = (getParryMode() == "Mobile")
+        local function fire()
+            local obj = getParryObj()
+            if obj and type(obj.Parry) == "function" then
+                if obj.isSilenced or obj.isParryOnCooldown or obj.isParryResolving then
+                    lastParryAt = 0
+                    return true
+                end
+                local ok, usable = true, true
+                if type(obj.CanUse) == "function" then
+                    ok, usable = pcall(obj.CanUse, obj)
+                    usable = ok and usable == true
+                end
+                if usable then
+                    if dir and targetRoot then
+                        lockFacing(char, root, hum, targetRoot, obj,
+                            math.clamp(tonumber(obj.lockDuration) or 0.72, 0.45, 0.85))
+                    end
+                    task.spawn(pcall, obj.Parry, obj)
+                    return true
+                end
+                return true -- instance ada tapi belum bisa dipakai, jangan spam remote
+            end
+
+            if mobile and type(getconnections) == "function" then
+                local pressed = false
+                pcall(function()
+                    local gui = LocalPlayer:FindFirstChild("PlayerGui")
+                    local mob = gui and gui:FindFirstChild("Survivor-mob")
+                    local controls = mob and mob:FindFirstChild("Controls")
+                    local button = controls and controls:FindFirstChild("Gui-mob")
+                    if button and button:IsA("GuiButton") then
+                        local x = button.AbsolutePosition.X + button.AbsoluteSize.X * 0.5
+                        local y = button.AbsolutePosition.Y + button.AbsoluteSize.Y * 0.5
+                        for _, conn in ipairs(getconnections(button.MouseButton1Down)) do
+                            pcall(function() conn:Fire(x, y); pressed = true end)
+                        end
+                    end
+                end)
+                if pressed then
+                    if dir and targetRoot then lockFacing(char, root, hum, targetRoot, nil, 0.72) end
+                    return true
+                end
+            end
+
+            local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+            local items = remotes and remotes:FindFirstChild("Items")
+            local daggerFolder = items and items:FindFirstChild("Parrying Dagger")
+            local remote = daggerFolder and daggerFolder:FindFirstChild("parry")
+            if remote and remote:IsA("RemoteEvent") and (not tool or tool:IsDescendantOf(char)) then
+                if dir and targetRoot then lockFacing(char, root, hum, targetRoot, nil, 0.72) end
+                return pcall(function() remote:FireServer(char) end)
+            end
+            return false
+        end
+
+        if tool and tool:IsA("Tool") and not equipped then
+            -- tunggu dagger ter-equip sebentar (0.06 PC / 0.1 mobile)
+            task.spawn(function()
+                local started = tick()
+                local wait = mobile and 0.1 or 0.06
+                while tick() - started < wait do
+                    if not char.Parent then return end
+                    if tool:IsDescendantOf(char) then
+                        local obj = getParryObj()
+                        if not obj or type(obj.CanUse) ~= "function" then task.wait() break end
+                        if obj.isSilenced or obj.isParryOnCooldown or obj.isParryResolving then break end
+                        local ok, usable = pcall(obj.CanUse, obj)
+                        if ok and usable == true then break end
+                    end
+                    task.wait()
+                end
+                if char.Parent then fire() end
+            end)
+        else
+            fire()
+        end
+    end
+
+    -- Jarak horizontal (port dF), nil kalau beda tinggi > 8
+    parryDistance = function(a, b)
+        local d = a.Position - b.Position
+        if math.abs(d.Y) > 8 then return nil end
+        local flat = Vector3.new(d.X, 0, d.Z).Magnitude
+        return math.min(d.Magnitude, flat + 0.5)
+    end
+
+    -- Jangkauan dinamis (port hF dari vd.lua, bagian umum)
+    parryRange = function(killerChar, killerRoot, myRoot, equipped, mobile)
+        local pc = not mobile
+        local ping = getPing()
+        local over = math.max(0, ping - 0.11)
+        local extra = math.clamp(over * (pc and 9 or 8), 0, pc and 1.4 or 1.2)
+        local pingTerm = math.clamp((ping - 0.04) * (pc and 4.5 or 5.2), 0, pc and 1.5 or 1.7) + extra
+        local kVel = killerRoot.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+        local fast = killerChar:GetAttribute("Frenzy") == true or killerChar:GetAttribute("Pursuit") == true
+            or killerChar:GetAttribute("ChainsawRushActive") == true
+            or (tonumber(killerChar:GetAttribute("Speed")) or 0) >= 21.5 or kVel.Magnitude >= 21.5
+        local lead = 0
+        local toMe = myRoot.Position - killerRoot.Position
+        if toMe.Magnitude > 0.1 then
+            local myVel = myRoot.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+            local closing = math.max(0, (kVel - myVel):Dot(toMe.Unit))
+            local capExtra = math.clamp(over * 8, 0, pc and 1.2 or 1)
+            local cap = (pc and (fast and 2.1 or 1.7) or (fast and 2.5 or 2.1)) + capExtra
+            local k = (ping * (pc and 0.75 or 0.88) + (pc and 0.018 or 0.028)) + math.clamp(over * 0.35, 0, 0.055)
+            lead = math.clamp(closing * k, 0, cap)
+        end
+        local base = pc and (fast and 7.9 or 7.3) or (fast and 8.3 or 7.6)
+        local speedPreset = mobile and 60 or 55
+        local rangeOffset = ((speedPreset - 50) / 50) * 1.15
+        local platformBonus = mobile and 0.35 or 0
+        local noToolBonus = (not equipped) and (mobile and 0.45 or 0.25) or 0
+        local maxRange = (pc and (fast and 10.4 or 9.6) or (fast and 11 or 10.2))
+            + math.clamp(over * 9, 0, pc and 1.4 or 1.2)
+        return math.clamp(base + platformBonus + rangeOffset + pingTerm + lead + noToolBonus, 5.8, maxRange)
+    end
+
+    -- Apakah killer sedang menyerang? (port EF dari vd.lua)
+    local function killerAttacking(killerChar, animator, dist)
+        if killerChar:GetAttribute("IsStunned") == true or killerChar:GetAttribute("IsCarrying") == true
+            or killerChar:GetAttribute("IsCarried") == true then return false end
+        local interact = killerChar:FindFirstChild("CheckInterractable")
+        if interact and (interact:GetAttribute("isVaulting") == true
+            or interact:GetAttribute("isBreakingPallet") == true
+            or interact:GetAttribute("isBreakingGen") == true) then return false end
+        if killerChar:GetAttribute("IsAttacking") == true or killerChar:GetAttribute("Attacking") == true
+            or killerChar:GetAttribute("ChainsawRushActive") == true then return true end
+        local state = killerChar:GetAttribute("ActionState")
+        if type(state) == "string" and #state > 0 then
+            local s = state:lower()
+            if (s:find("attack") or s:find("swing") or s:find("slash") or s:find("stab"))
+                and not (s:find("throw") or s:find("bottle") or s:find("poison") or s:find("reload")
+                    or s:find("hold") or s:find("charge") or s:find("frenzy") or s:find("uncloak")
+                    or s:find("stalk") or s:find("pursuit")) then
+                return true
+            end
+        end
+        if animator then
+            local ping = getPing()
+            local over = math.max(0, ping - 0.08)
+            local shift = math.clamp(over * 0.7, 0, 0.11)
+            local lag = math.clamp((ping - 0.03) * 0.95 + shift, 0, 0.3)
+            for _, trackObj in ipairs(animator:GetPlayingAnimationTracks()) do
+                local isAttack, isLunge = classifyTrack(trackObj)
+                if isAttack then
+                    if isLunge then
+                        local need
+                        if dist <= 6.5 then
+                            need = math.max(over > 0 and 0.04 or 0.05, 0.12 - lag)
+                        else
+                            need = math.max(over > 0 and 0.06 or 0.09, 0.26 - lag)
+                        end
+                        if (trackObj.TimePosition or 0) >= need then return true end
+                    else
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    local lastParryScan = 0
     local function tryParry()
         if not Settings.AutoParry or Helpers.isLocalKiller() then return end
+        local mobile = (getParryMode() == "Mobile")
+        local now = tick()
+        if now - lastParryScan < (mobile and 0.05 or 0.025) then return end
+        lastParryScan = now
+
         local character = LocalPlayer.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
         local root = character and character:FindFirstChild("HumanoidRootPart")
-        if not character or not humanoid or humanoid.Health <= 0 or not root then return end
-        if character:GetAttribute("ParryCooldown") == true
-            or character:GetAttribute("Parrying") == true
-            or character:GetAttribute("Parry") == true then return end
-        if character:GetAttribute("Knocked") == true
-            or character:GetAttribute("IsCarried") == true
-            or character:GetAttribute("IsHooked") == true then return end
-        if tick() - lastParryAt < 0.65 then return end
+        if not root then return end
+        local ready, reason = parryReady()
+        if Settings.ParryDebug then pcall(parryDebugReport, ready, reason, mobile, root) end
+        if not ready then return end
 
-        local tool = getParryTool(character)
-        if not tool then return end
-
-        local bestDistance = Settings.ParryRange
-        local bestTarget = nil
+        local _, equipped = getParryTool(character)
+        local bestTarget, bestDist = nil, math.huge
         for _, player in ipairs(Players:GetPlayers()) do
-            if player ~= LocalPlayer and player.Character and Helpers.isKillerPlayer(player, player.Character) then
-                local enemy = player.Character
-                local enemyRoot = enemy:FindFirstChild("HumanoidRootPart")
-                local enemyHumanoid = enemy:FindFirstChildOfClass("Humanoid")
-                if enemyRoot and enemyHumanoid and enemyHumanoid.Health > 0 then
-                    local distance = (enemyRoot.Position - root.Position).Magnitude
-                    if distance <= bestDistance then
-                        local animator = enemyHumanoid:FindFirstChildOfClass("Animator")
-                        if animator then
-                            for _, animationTrack in ipairs(animator:GetPlayingAnimationTracks()) do
-                                local animation = animationTrack.Animation
-                                local trackName = string.lower((animationTrack.Name or "") .. " " .. (animation and animation.Name or ""))
-                                local attackLike = trackName:find("attack", 1, true)
-                                    or trackName:find("swing", 1, true)
-                                    or trackName:find("slash", 1, true)
-                                    or trackName:find("strike", 1, true)
-                                    or trackName:find("stab", 1, true)
-                                    or trackName:find("melee", 1, true)
-                                local mode = getParryMode()
-                                local startWindow = (mode == "Mobile") and 0.62 or 0.48
-                                if attackLike and animationTrack.IsPlaying and animationTrack.TimePosition <= startWindow then
-                                    bestDistance = distance
-                                    bestTarget = enemyRoot
-                                    break
-                                end
+            local enemy = player ~= LocalPlayer and player.Character
+            if enemy and Helpers.isKillerPlayer(player, enemy) then
+                local enemyRoot = enemy:FindFirstChild("HumanoidRootPart") or enemy.PrimaryPart
+                local enemyHum = enemy:FindFirstChildOfClass("Humanoid")
+                if enemyRoot and enemyHum and enemyHum.Health > 0 then
+                    local dist = parryDistance(enemyRoot, root)
+                    if dist and dist < bestDist then
+                        local range = math.min(parryRange(enemy, enemyRoot, root, equipped, mobile), Settings.ParryRange)
+                        if dist <= range then
+                            local animator = enemyHum:FindFirstChildOfClass("Animator")
+                            if killerAttacking(enemy, animator, dist) then
+                                bestTarget, bestDist = enemyRoot, dist
                             end
                         end
                     end
@@ -2385,28 +2960,7 @@ pcall(function()
             end
         end
 
-        if not bestTarget then return end
-        lastParryAt = tick()
-
-        local direction = bestTarget.Position - root.Position
-        direction = Vector3.new(direction.X, 0, direction.Z)
-        if direction.Magnitude > 0.05 then
-            root.CFrame = CFrame.lookAt(root.Position, root.Position + direction.Unit)
-        end
-
-        local controller = getParryClient()
-        if controller and type(controller.Parry) == "function" then
-            pcall(function() controller:Parry() end)
-            return
-        end
-
-        local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-        local items = remotes and remotes:FindFirstChild("Items")
-        local daggerRemote = items and items:FindFirstChild("Parrying Dagger")
-        local parryRemote = daggerRemote and daggerRemote:FindFirstChild("parry")
-        if parryRemote and parryRemote:IsA("RemoteEvent") then
-            pcall(function() parryRemote:FireServer(character) end)
-        end
+        if bestTarget then doParry(bestTarget) end
     end
 
     track(RunService.Heartbeat:Connect(function()
@@ -4275,4 +4829,315 @@ pcall(function()
         if not on then AimState.toggled = false end
         refreshVisuals()
     end
+end)
+
+-- =====================================================================
+-- 8. KILLER LUNGE LOCK (Hidden / Stalker / Masked / Abysswalker)
+-- Port dari vd.lua (LungeTargetLock): saat dash atau lunge, kamera dan karakter
+-- dikunci ke survivor di depan, dan arah dash Hidden dibelokkan ke target.
+-- =====================================================================
+pcall(function()
+    local UIS = game:GetService("UserInputService")
+    local PGENV = (type(getgenv) == "function" and getgenv()) or _G
+    local LOCK_BIND = "EVA_LungeLock"
+
+    local lockUntil = 0
+    local lockTarget = nil
+    local dashObj = nil
+    local dashDir = nil
+    local rayParams = RaycastParams.new()
+    rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    rayParams.IgnoreWater = true
+
+    local LUNGE_ANIMS = { ["127417297154354"] = true, ["93902163029544"] = true, ["104540716539347"] = true, ["84926129581106"] = true, ["113255068724446"] = true, ["117042998468241"] = true, ["129918027564423"] = true, ["135002183282873"] = true, ["105374834496520"] = true, ["115244153053858"] = true, ["129626174716003"] = true }
+    local HIDDEN_LEAP_ANIMS = { ["98163597193511"] = true, ["114699370608778"] = true }
+
+    local function flat(v, fallback)
+        if typeof(v) == "Vector3" then
+            local f = Vector3.new(v.X, 0, v.Z)
+            if f.Magnitude > 0.001 then return f.Unit end
+        end
+        if typeof(fallback) == "Vector3" then
+            local f = Vector3.new(fallback.X, 0, fallback.Z)
+            if f.Magnitude > 0.001 then return f.Unit end
+        end
+        return Vector3.new(0, 0, -1)
+    end
+
+    local function isLungeKiller(char)
+        if not char then return false end
+        local name = tostring(char:GetAttribute("MorphedKiller") or char:GetAttribute("RankedMorphedKiller") or ""):lower()
+        return name == "hidden" or name == "stalker" or name == "masked" or name == "abysswalker"
+            or char:GetAttribute("Hidden") == true
+    end
+
+    local function extend(duration)
+        if not Settings.lungeLock or not Helpers.isLocalKiller() then return end
+        local char = LocalPlayer.Character
+        if char and (char:GetAttribute("IsCarrying") == true or char:GetAttribute("IsStunned") == true) then return end
+        lockUntil = math.max(lockUntil, tick() + (duration or 0.85))
+    end
+
+    local function validTarget(plr)
+        if not plr or plr == LocalPlayer then return false end
+        local char = plr.Character
+        if not char then return false end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 1 then return false end
+        if Helpers.isKillerPlayer(plr, char) then return false end
+        if char:GetAttribute("Knocked") == true or char:GetAttribute("IsCarried") == true
+            or char:GetAttribute("IsHooked") == true or char:GetAttribute("Dying") == true
+            or plr:GetAttribute("IsDead") == true then return false end
+        return (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart) ~= nil
+    end
+
+    local function lineClear(myChar, targetChar, fromPos, toPos)
+        local origin = fromPos + Vector3.new(0, 1.5, 0)
+        local vec = (toPos + Vector3.new(0, 1, 0)) - origin
+        if vec.Magnitude <= 1.2 then return true end
+        rayParams.FilterDescendantsInstances = { myChar, targetChar }
+        local hit = workspace:Raycast(origin, vec, rayParams)
+        if not hit or not hit.Instance then return true end
+        local inst = hit.Instance
+        if not inst.CanCollide or inst.Transparency >= 0.9 then return true end
+        return false
+    end
+
+    -- arah kamera datar dan arah gabungan kamera + gerakan
+    local function aimDirections(char, root, camLook, override)
+        local camFlat = flat(camLook, root.CFrame.LookVector)
+        local move
+        if override then
+            move = flat(override, nil)
+        else
+            local vel = root.AssemblyLinearVelocity
+            local flatVel = Vector3.new(vel.X, 0, vel.Z)
+            if flatVel.Magnitude > 10 then
+                move = flatVel.Unit
+            else
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum and hum.MoveDirection.Magnitude > 0.15 then move = flat(hum.MoveDirection, nil) end
+            end
+        end
+        if move and camFlat:Dot(move) > 0.15 then
+            return camFlat, flat(camFlat * 0.55 + move * 0.45, camFlat)
+        end
+        return camFlat, camFlat
+    end
+
+    local function pickTarget(char, root, camLook, range, override, minBlend, minCam)
+        local myPos = root.Position
+        local camFlat, blend = aimDirections(char, root, camLook, override)
+        local best, bestScore = nil, math.huge
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if validTarget(plr) then
+                local tchar = plr.Character
+                local troot = tchar:FindFirstChild("HumanoidRootPart") or tchar.PrimaryPart
+                local tpos = troot.Position
+                if math.abs(tpos.Y - myPos.Y) <= 14 then
+                    local planar = Vector3.new(tpos.X - myPos.X, 0, tpos.Z - myPos.Z)
+                    local dist = planar.Magnitude
+                    if dist <= range and dist > 0.25 then
+                        local unit = planar.Unit
+                        local dBlend = blend:Dot(unit)
+                        local dCam = camFlat:Dot(unit)
+                        if dBlend >= minBlend and dCam >= minCam and lineClear(char, tchar, myPos, tpos) then
+                            local ang = math.acos(math.clamp(dBlend, -1, 1))
+                            local score = (dist * math.sin(ang)) * 2.5 + math.deg(ang) * 0.45 + dist * 0.25
+                            if score < bestScore then bestScore, best = score, troot end
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    -- Hook dash Hidden: belokkan arah awal dash ke target
+    local dashHooked = false
+    local function hookDash()
+        if dashHooked then return true end
+        pcall(function()
+            local mods = ReplicatedStorage:FindFirstChild("Modules")
+            local killers = mods and mods:FindFirstChild("Killers")
+            local mod = killers and killers:FindFirstChild("HiddenMarkDash")
+            if not mod then return end
+            local m = require(mod)
+            if type(m) ~= "table" or type(m.start) ~= "function" then return end
+            m._evaOrigStart = m._evaOrigStart or m.start
+            local orig = m._evaOrigStart
+            m.start = function(a, b)
+                local handler = PGENV.EVA_HiddenDashStart
+                if type(handler) == "function" then
+                    local ok, result = pcall(handler, a, b, orig)
+                    if ok then return result end
+                end
+                return orig(a, b)
+            end
+            dashHooked = true
+        end)
+        return dashHooked
+    end
+
+    PGENV.EVA_HiddenDashStart = function(char, dir, orig)
+        if char == LocalPlayer.Character and Settings.lungeLock and Helpers.isLocalKiller()
+            and typeof(dir) == "Vector3" then
+            local root = char:FindFirstChild("HumanoidRootPart")
+            local cam = workspace.CurrentCamera
+            if root and cam then
+                local range = math.max(math.clamp(tonumber(Settings.lungeLockRange) or 22, 8, 40), 44)
+                local target = pickTarget(char, root, cam.CFrame.LookVector, range, dir, 0.5, 0.3)
+                if target then
+                    lockTarget = target
+                    extend(0.65)
+                    local vel = target.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+                    local aimPos = target.Position + Vector3.new(vel.X, 0, vel.Z) * 0.1
+                    local want = flat(aimPos - root.Position, dir)
+                    local cur = flat(dir, root.CFrame.LookVector)
+                    if cur:Dot(want) >= 0.55 then dir = want end
+                end
+            end
+        end
+        local obj = orig(char, dir)
+        if obj and char == LocalPlayer.Character then
+            dashObj = obj
+            dashDir = flat(obj.direction or dir, nil)
+            if Settings.lungeLock then extend(0.55) end
+        end
+        return obj
+    end
+
+    task.spawn(function()
+        local tries = 0
+        while not App.destroyed and not hookDash() do
+            tries = tries + 1
+            task.wait(tries < 15 and 1 or 5)
+        end
+        print("[EVA LungeLock] hook HiddenMarkDash: " .. (dashHooked and "aktif" or "tidak ditemukan (kunci kamera tetap jalan)"))
+    end)
+
+    -- Langkah per frame: kunci kamera dan badan ke target
+    local function step()
+        if not Settings.lungeLock or not Helpers.isLocalKiller() then
+            lockTarget = nil
+            return
+        end
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local cam = workspace.CurrentCamera
+        if not char or not root or not cam or cam.CameraType ~= Enum.CameraType.Custom then
+            lockTarget = nil
+            return
+        end
+        if char:GetAttribute("IsCarrying") == true or char:GetAttribute("IsStunned") == true then
+            lockTarget = nil
+            return
+        end
+        local now = tick()
+        local dashing = (dashObj ~= nil and not dashObj.stopped) or root:FindFirstChild("HiddenMarkVelocity") ~= nil
+        if dashObj and dashObj.stopped then dashObj, dashDir = nil, nil end
+        local active = char:GetAttribute("LungeActive") == true or char:GetAttribute("Dashing") == true
+        if dashing or active then lockUntil = math.max(lockUntil, now + 0.18) end
+        if now > lockUntil then
+            lockTarget = nil
+            return
+        end
+
+        local base = math.clamp(tonumber(Settings.lungeLockRange) or 22, 8, 40)
+        local range = (dashing or isLungeKiller(char)) and math.max(base, 42) or math.max(base, 24)
+        local camFlat = flat(cam.CFrame.LookVector, root.CFrame.LookVector)
+
+        local target = nil
+        if lockTarget and lockTarget.Parent then
+            local plr = Players:GetPlayerFromCharacter(lockTarget.Parent)
+            if plr and validTarget(plr) then
+                local d = Vector3.new(lockTarget.Position.X - root.Position.X, 0, lockTarget.Position.Z - root.Position.Z)
+                if d.Magnitude <= range + 6 and d.Magnitude > 0.2 and camFlat:Dot(d.Unit) >= -0.15 then
+                    target = lockTarget
+                end
+            end
+        end
+        if not target then
+            local override = (dashObj and not dashObj.stopped) and dashObj.direction or nil
+            target = pickTarget(char, root, cam.CFrame.LookVector, range, override, 0.55, 0.35)
+            lockTarget = target
+        end
+        if not target then return end
+
+        local vel = target.AssemblyLinearVelocity or Vector3.new(0, 0, 0)
+        local lead = dashing and 0.1 or 0.08
+        local aim = target.Position + Vector3.new(vel.X, 0, vel.Z) * lead + Vector3.new(0, 0.5, 0)
+        local camPos = cam.CFrame.Position
+        if (aim - camPos).Magnitude > 0.5 then
+            cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(camPos, aim), dashing and 0.5 or 0.42)
+        end
+        local toAim = Vector3.new(aim.X - root.Position.X, 0, aim.Z - root.Position.Z)
+        if toAim.Magnitude > 0.25 then
+            local u = toAim.Unit
+            root.CFrame = root.CFrame:Lerp(CFrame.lookAt(root.Position, root.Position + u), dashing and 0.65 or 0.55)
+            if dashObj and not dashObj.stopped and dashDir and dashDir:Dot(u) >= 0.55 then
+                local current = flat(dashObj.direction or u, u)
+                dashObj.direction = flat(current:Lerp(u, 0.45), u)
+            end
+        end
+    end
+
+    pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND) end)
+    RunService:BindToRenderStep(LOCK_BIND, Enum.RenderPriority.Camera.Value + 2, function()
+        if App.destroyed then return end
+        pcall(step)
+    end)
+
+    -- Pemicu: perubahan atribut dan animasi lunge/dash
+    local function watchChar(char)
+        if not char then return end
+        track(char:GetAttributeChangedSignal("ActionState"):Connect(function()
+            if not Settings.lungeLock then return end
+            local state = char:GetAttribute("ActionState")
+            if type(state) == "string" and #state > 0 then
+                local s = state:lower()
+                if s:find("lunge") or s:find("dash") or s:find("stab") or s:find("frenzy") or s:find("rush") then
+                    extend(0.9)
+                end
+            end
+        end))
+        track(char:GetAttributeChangedSignal("HiddenDashReplicationUntil"):Connect(function()
+            if Settings.lungeLock then extend(0.85) end
+        end))
+        task.spawn(function()
+            local hum = char:WaitForChild("Humanoid", 5)
+            local animator = hum and hum:WaitForChild("Animator", 5)
+            if not animator then return end
+            track(animator.AnimationPlayed:Connect(function(trackObj)
+                if not Settings.lungeLock or not trackObj then return end
+                local anim = trackObj.Animation
+                local id = anim and type(anim.AnimationId) == "string" and anim.AnimationId:match("(%d+)") or nil
+                local name = ((trackObj.Name or "") .. " " .. (anim and anim.Name or "")):lower()
+                if id and HIDDEN_LEAP_ANIMS[id] then
+                    extend(1.35)
+                elseif (id and LUNGE_ANIMS[id]) or name:find("lunge") or name:find("stab") or name:find("dash")
+                    or name:find("frenzy") or name:find("rush") then
+                    extend(0.85)
+                end
+            end))
+        end)
+    end
+    watchChar(LocalPlayer.Character)
+    track(LocalPlayer.CharacterAdded:Connect(function(char)
+        lockTarget, dashObj, dashDir, lockUntil = nil, nil, nil, 0
+        watchChar(char)
+    end))
+
+    -- Tombol kanan mouse (PC) untuk killer bertipe lunge
+    track(UIS.InputBegan:Connect(function(input, processed)
+        if processed or not Settings.lungeLock or not Helpers.isLocalKiller() then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton2 and isLungeKiller(LocalPlayer.Character) then
+            extend(1.25)
+        end
+    end))
+
+    table.insert(App.cleanupCallbacks, function()
+        pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND) end)
+        PGENV.EVA_HiddenDashStart = nil
+    end)
 end)
