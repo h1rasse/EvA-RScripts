@@ -4725,7 +4725,36 @@ pcall(function()
                 tostring(st.players), tostring(st.targetable), tostring(st.inFov), tostring(st.blocked),
                 tchar and tchar.Name or "tidak ada target", tostring(Helpers.isLocalKiller())))
         end
-        if not (tchar and part and pos) then return nil end
+        if not (tchar and part and pos) then
+            -- cadangan gaya Noxen: killer hidup terdekat, torso + prediksi
+            local bestC, bestD = nil, math.huge
+            for _, plr in ipairs(Players:GetPlayers()) do
+                local c = plr ~= LocalPlayer and plr.Character
+                if c and Helpers.isKillerPlayer(plr, c) and not Helpers.isLocalKiller() then
+                    local h = c:FindFirstChildOfClass("Humanoid")
+                    local r = c:FindFirstChild("HumanoidRootPart")
+                    if h and r and h.Health > 0 then
+                        local d = (r.Position - root.Position).Magnitude
+                        if d < bestD then bestD = d; bestC = c end
+                    end
+                end
+            end
+            if not bestC then return nil end
+            local r = bestC:FindFirstChild("HumanoidRootPart")
+            local t = bestC:FindFirstChild("UpperTorso") or bestC:FindFirstChild("Torso") or r
+            local v = r.AssemblyLinearVelocity
+            local fv = Vector3.new(v.X, 0, v.Z)
+            local aim = t.Position
+            if (Settings.gunAimbotPrediction or 0) > 0 and fv.Magnitude > 1.5 then
+                local lk = r.CFrame.LookVector
+                local fl = Vector3.new(lk.X, 0, lk.Z)
+                local dd = fv.Unit + ((fl.Magnitude > 0) and fl.Unit or Vector3.zero)
+                if dd.Magnitude > 0.01 then aim = aim + dd.Unit * 2.5 end
+            end
+            local dv = aim - muzzle
+            if dv.Magnitude < 0.2 then return nil end
+            return dv.Unit, aim
+        end
 
         local from = ((pos - muzzle).Magnitude < 0.85) and eye or muzzle
         local hum = tchar:FindFirstChildOfClass("Humanoid")
@@ -4735,7 +4764,7 @@ pcall(function()
         end
         local flat = Vector3.new(vel.X, vel.Y * 0.2, vel.Z)
         local dist = (pos - from).Magnitude
-        if isCenter and flat.Magnitude > 1 and flat.Magnitude < 48 and dist > 3 then
+        if (Settings.gunAimbotPrediction or 0) > 0 and isCenter and flat.Magnitude > 1 and flat.Magnitude < 48 and dist > 3 then
             local lead = math.clamp(getPingSeconds() * 0.5 + (Settings.gunAimbotPrediction or 0) * 0.5, 0, 0.2)
             local off = flat * lead
             if off.Magnitude > 2.6 then off = off.Unit * 2.6 end
@@ -4746,7 +4775,7 @@ pcall(function()
         end
         local dir = pos - from
         if dir.Magnitude < 0.2 then dir = pos - eye end
-        if dir.Magnitude > 0.05 then return dir.Unit end
+        if dir.Magnitude > 0.05 then return dir.Unit, pos end
         return nil
     end
 
@@ -5062,18 +5091,26 @@ pcall(function()
             m._evaOrigAimDir = m._evaOrigAimDir or m.aimDirection
             local orig = m._evaOrigAimDir
             m.aimDirection = function(char, a, ...)
-                local result = orig(char, a, ...)
                 if char == LocalPlayer.Character then
-                    if Settings.gunAimbotDebug then print("[EVA SilentAim] aimDirection dipanggil (menembak)") end
+                    if Settings.gunAimbotDebug then
+                        print("[EVA SilentAim] aimDirection dipanggil | arg2=" .. typeof(a))
+                    end
                     local handler = GENV.EVA_GunAimHandler
                     if handler then
-                        local ok, dir = pcall(handler)
+                        local ok, dir, pos = pcall(handler)
                         if ok and typeof(dir) == "Vector3" and dir.Magnitude > 0.01 and dir == dir then
-                            return dir
+                            if typeof(a) == "CFrame" and typeof(pos) == "Vector3" then
+                                -- sama seperti Noxen: arahkan CFrame kamera ke target, biarkan game menghitung sisanya
+                                local ok2, res = pcall(orig, char, CFrame.lookAt(a.Position, pos), ...)
+                                if ok2 then return res end
+                            end
+                            local result = orig(char, a, ...)
+                            if typeof(result) == "Vector3" then return dir end
+                            return result
                         end
                     end
                 end
-                return result
+                return orig(char, a, ...)
             end
             if type(m.own) == "function" then
                 m._evaOrigOwn = m._evaOrigOwn or m.own
