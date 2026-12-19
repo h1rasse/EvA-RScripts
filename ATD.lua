@@ -195,6 +195,7 @@ local App = {
     destroyed = false,
     connections = {},
     settingCallbacks = {},
+    uiRefreshers = {},
     cleanupCallbacks = {},
     updateSkillCheck = nil,
     updateSurvivorItemPositions = nil,
@@ -701,6 +702,7 @@ do
             local cb = App.settingCallbacks[settingKey]
             if cb then pcall(cb, Settings[settingKey]) end
         end))
+        table.insert(App.uiRefreshers, function() refresh(true) end)
         refresh(true)
     end
 
@@ -731,6 +733,7 @@ do
             local cb = App.settingCallbacks[settingKey]
             if cb then pcall(cb, Settings[settingKey]) end
         end))
+        table.insert(App.uiRefreshers, refresh)
         refresh()
     end
 
@@ -791,7 +794,74 @@ do
             local cb = App.settingCallbacks[settingKey]
             if cb then pcall(cb, Settings[settingKey]) end
         end))
+        table.insert(App.uiRefreshers, refresh)
         refresh()
+    end
+
+    local function addButton(tabObj, labelText, buttonText, onClick)
+        local row = addRow(tabObj, labelText)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.fromOffset(100, 24)
+        btn.Position = UDim2.new(1, -112, 0.5, -12)
+        btn.BackgroundColor3 = Theme.Surface
+        btn.BorderSizePixel = 0
+        btn.Font = Enum.Font.GothamBold
+        btn.Text = buttonText
+        btn.TextColor3 = Theme.White
+        btn.TextSize = 11
+        btn.AutoButtonColor = false
+        btn.Parent = row
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        addStroke(btn, Theme.Border, 1)
+        track(btn.MouseButton1Click:Connect(function()
+            if onClick then pcall(onClick) end
+        end))
+        return btn
+    end
+
+    local function addTextBox(tabObj, labelText, placeholder, defaultText, onSubmit)
+        local row = addRow(tabObj, labelText)
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.fromOffset(150, 24)
+        box.Position = UDim2.new(1, -162, 0.5, -12)
+        box.BackgroundColor3 = Theme.Surface
+        box.BorderSizePixel = 0
+        box.Font = Enum.Font.GothamMedium
+        box.PlaceholderText = placeholder or ""
+        box.PlaceholderColor3 = Theme.TextMuted
+        box.Text = defaultText or ""
+        box.TextColor3 = Theme.White
+        box.TextSize = 11
+        box.ClearTextOnFocus = false
+        box.TextTruncate = Enum.TextTruncate.AtEnd
+        box.Parent = row
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+        addStroke(box, Theme.Border, 1)
+        track(box.FocusLost:Connect(function()
+            if onSubmit then pcall(onSubmit, box.Text) end
+        end))
+        return box
+    end
+
+    local function addInfo(tabObj, text)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 38)
+        row.BackgroundColor3 = Theme.Surface
+        row.BorderSizePixel = 0
+        row.Parent = tabObj.page
+        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+        local label = Instance.new("TextLabel")
+        label.BackgroundTransparency = 1
+        label.Position = UDim2.fromOffset(12, 0)
+        label.Size = UDim2.new(1, -24, 1, 0)
+        label.Font = Enum.Font.GothamMedium
+        label.Text = text
+        label.TextColor3 = Theme.TextMuted
+        label.TextSize = 11
+        label.TextWrapped = true
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.Parent = row
+        return label
     end
 
     -- Build 4 Clean Tabs (Horizontal Scrollable)
@@ -799,6 +869,7 @@ do
     local playerEspTab = createTab("Player ESP")
     local worldEspTab = createTab("World ESP")
     local aimbotTab = createTab("Aimbot")
+    local configTab = createTab("Config")
 
     -- Tab 1: Combat
     addSection(combatTab, "Auto Parry")
@@ -903,6 +974,331 @@ addStepper(aimbotTab, "Chain Predict", "butcherChainPrediction", 0, 0.5, "s", 0.
 addSection(aimbotTab, "Killer Lunge Lock (Hidden)")
 addToggle(aimbotTab, "Lunge Lock", "lungeLock")
 addStepper(aimbotTab, "Lock Range", "lungeLockRange", 8, 40, " st", 2)
+
+-- =====================================================================
+-- CONFIG TAB: simpan, muat, auto load, auto save, reset, export, import
+-- =====================================================================
+do
+    local HttpService = game:GetService("HttpService")
+    local CFG_DIR = "EVA_Config"
+    local META_FILE = CFG_DIR .. "/_meta.json"
+    local hasFS = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+    local canFolder = type(isfolder) == "function" and type(makefolder) == "function"
+    local canList = type(listfiles) == "function"
+    local canDelete = type(delfile) == "function"
+
+    Settings.cfgAutoLoad = false
+    Settings.cfgAutoSave = false
+
+    -- salinan nilai bawaan (sebelum config apa pun dimuat)
+    local defaults = {}
+    for key, value in pairs(Settings) do
+        local t = typeof(value)
+        if t == "boolean" or t == "number" or t == "string" or t == "Color3" then
+            defaults[key] = value
+        end
+    end
+
+    local Cfg = { selected = "default", known = {}, status = "Siap." }
+    App.Config = Cfg
+    local statusLabel, nameBox
+
+    local function setStatus(message)
+        Cfg.status = message
+        if statusLabel then statusLabel.Text = message end
+    end
+    local function cleanName(name)
+        local n = tostring(name or ""):gsub("[^%w_%-]", "_")
+        n = n:sub(1, 32)
+        if n == "" then n = "default" end
+        return n
+    end
+    local function isMetaKey(key) return key:sub(1, 3) == "cfg" end
+    local function ensureDir()
+        if canFolder and not isfolder(CFG_DIR) then pcall(makefolder, CFG_DIR) end
+    end
+    local function pathOf(name) return CFG_DIR .. "/" .. name .. ".json" end
+
+    local function encodeValue(value)
+        if typeof(value) == "Color3" then
+            return { _t = "c3", r = math.floor(value.R * 255 + 0.5), g = math.floor(value.G * 255 + 0.5),
+                b = math.floor(value.B * 255 + 0.5) }
+        end
+        return value
+    end
+    local function decodeValue(value, default)
+        if typeof(default) == "Color3" then
+            if type(value) == "table" and value._t == "c3" and type(value.r) == "number"
+                and type(value.g) == "number" and type(value.b) == "number" then
+                return Color3.fromRGB(math.clamp(value.r, 0, 255), math.clamp(value.g, 0, 255), math.clamp(value.b, 0, 255))
+            end
+            return nil
+        end
+        if type(value) == type(default) then return value end
+        return nil
+    end
+
+    local function snapshot()
+        local t = {}
+        for key in pairs(defaults) do
+            if not isMetaKey(key) then t[key] = encodeValue(Settings[key]) end
+        end
+        return t
+    end
+    local function signature()
+        local keys = {}
+        for key in pairs(defaults) do
+            if not isMetaKey(key) then keys[#keys + 1] = key end
+        end
+        table.sort(keys)
+        local parts = {}
+        for _, key in ipairs(keys) do
+            local v = Settings[key]
+            if typeof(v) == "Color3" then v = v:ToHex() end
+            parts[#parts + 1] = key .. "=" .. tostring(v)
+        end
+        return table.concat(parts, ";")
+    end
+
+    local function refreshUI()
+        for _, fn in ipairs(App.uiRefreshers) do pcall(fn) end
+    end
+
+    local function applyTable(data)
+        local count = 0
+        for key, raw in pairs(data) do
+            local default = defaults[key]
+            if default ~= nil and not isMetaKey(key) then
+                local value = decodeValue(raw, default)
+                if value ~= nil then
+                    Settings[key] = value
+                    count = count + 1
+                    local callback = App.settingCallbacks[key]
+                    if callback then pcall(callback, value) end
+                end
+            end
+        end
+        refreshUI()
+        return count
+    end
+
+    local function saveMeta()
+        if not hasFS then return end
+        ensureDir()
+        pcall(writefile, META_FILE, HttpService:JSONEncode({
+            autoLoad = Settings.cfgAutoLoad == true,
+            autoSave = Settings.cfgAutoSave == true,
+            selected = Cfg.selected,
+        }))
+    end
+    local function loadMeta()
+        if not hasFS then return end
+        local okExists, exists = pcall(isfile, META_FILE)
+        if not okExists or not exists then return end
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(META_FILE)) end)
+        if ok and type(data) == "table" then
+            Settings.cfgAutoLoad = data.autoLoad == true
+            Settings.cfgAutoSave = data.autoSave == true
+            if type(data.selected) == "string" then Cfg.selected = cleanName(data.selected) end
+        end
+    end
+    loadMeta()
+
+    function Cfg.list()
+        local names, seen = {}, {}
+        if hasFS and canList then
+            local okDir, dirExists = true, true
+            if canFolder then okDir, dirExists = pcall(isfolder, CFG_DIR) end
+            if okDir and dirExists then
+                local ok, files = pcall(listfiles, CFG_DIR)
+                if ok and type(files) == "table" then
+                    for _, file in ipairs(files) do
+                        local name = tostring(file):match("([^/\\]+)%.json$")
+                        if name and name:sub(1, 1) ~= "_" and not seen[name] then
+                            seen[name] = true
+                            names[#names + 1] = name
+                        end
+                    end
+                end
+            end
+        end
+        for name in pairs(Cfg.known) do
+            if not seen[name] then seen[name] = true; names[#names + 1] = name end
+        end
+        table.sort(names)
+        return names
+    end
+
+    local function showName()
+        if nameBox then nameBox.Text = Cfg.selected end
+    end
+
+    function Cfg.save(name, quiet)
+        name = cleanName(name or Cfg.selected)
+        if not hasFS then
+            setStatus("Executor tidak mendukung file. Pakai Export ke Clipboard.")
+            return false
+        end
+        ensureDir()
+        local ok, err = pcall(writefile, pathOf(name), HttpService:JSONEncode(snapshot()))
+        if ok then
+            Cfg.selected = name
+            Cfg.known[name] = true
+            saveMeta()
+            showName()
+            if not quiet then setStatus("Tersimpan: " .. name) end
+        else
+            setStatus("Gagal menyimpan: " .. tostring(err))
+        end
+        return ok
+    end
+
+    function Cfg.load(name, silent)
+        name = cleanName(name or Cfg.selected)
+        if not hasFS then
+            if not silent then setStatus("Executor tidak mendukung file.") end
+            return false
+        end
+        local okExists, exists = pcall(isfile, pathOf(name))
+        if not okExists or not exists then
+            if not silent then setStatus("Config tidak ditemukan: " .. name) end
+            return false
+        end
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(pathOf(name))) end)
+        if not ok or type(data) ~= "table" then
+            setStatus("File config rusak: " .. name)
+            return false
+        end
+        local count = applyTable(data)
+        Cfg.selected = name
+        Cfg.known[name] = true
+        saveMeta()
+        showName()
+        setStatus("Dimuat: " .. name .. " (" .. count .. " pengaturan)")
+        return true
+    end
+
+    function Cfg.delete(name)
+        name = cleanName(name or Cfg.selected)
+        if not (hasFS and canDelete) then
+            setStatus("Executor tidak mendukung hapus file.")
+            return false
+        end
+        local okExists, exists = pcall(isfile, pathOf(name))
+        if not okExists or not exists then
+            setStatus("Config tidak ditemukan: " .. name)
+            return false
+        end
+        local ok = pcall(delfile, pathOf(name))
+        if ok then
+            Cfg.known[name] = nil
+            setStatus("Dihapus: " .. name)
+        else
+            setStatus("Gagal menghapus: " .. name)
+        end
+        return ok
+    end
+
+    function Cfg.reset()
+        local count = applyTable(defaults)
+        setStatus("Dikembalikan ke bawaan (" .. count .. " pengaturan)")
+    end
+
+    function Cfg.export()
+        local json = HttpService:JSONEncode(snapshot())
+        local copy = (type(setclipboard) == "function" and setclipboard) or (type(toclipboard) == "function" and toclipboard)
+        if copy and pcall(copy, json) then
+            setStatus("Config disalin ke clipboard.")
+        else
+            print("[EVA Config] " .. json)
+            setStatus("Clipboard tidak didukung. JSON dicetak ke console.")
+        end
+    end
+
+    function Cfg.import(text)
+        text = tostring(text or "")
+        if text:gsub("%s", "") == "" and type(getclipboard) == "function" then
+            local ok, clip = pcall(getclipboard)
+            if ok and type(clip) == "string" then text = clip end
+        end
+        if text:gsub("%s", "") == "" then
+            setStatus("Tempel JSON di kolom Import dulu.")
+            return false
+        end
+        local ok, data = pcall(function() return HttpService:JSONDecode(text) end)
+        if not ok or type(data) ~= "table" then
+            setStatus("JSON tidak valid.")
+            return false
+        end
+        setStatus("Diimpor (" .. applyTable(data) .. " pengaturan). Tekan Save untuk menyimpan.")
+        return true
+    end
+
+    function Cfg.autoLoad()
+        if Settings.cfgAutoLoad == true then Cfg.load(Cfg.selected, true) end
+    end
+
+    -- ----- UI -----
+    addSection(configTab, "Profil Config")
+    statusLabel = addInfo(configTab, hasFS and "Siap. Folder: " .. CFG_DIR
+        or "Executor tidak mendukung file. Gunakan Export dan Import.")
+    nameBox = addTextBox(configTab, "Nama Config", "default", Cfg.selected, function(text)
+        Cfg.selected = cleanName(text)
+        showName()
+        saveMeta()
+    end)
+    addButton(configTab, "Pilih dari Daftar", "Berikutnya", function()
+        local names = Cfg.list()
+        if #names == 0 then
+            setStatus("Belum ada config tersimpan.")
+            return
+        end
+        local idx = table.find(names, Cfg.selected) or 0
+        Cfg.selected = names[(idx % #names) + 1]
+        showName()
+        saveMeta()
+        setStatus("Dipilih: " .. Cfg.selected .. " (" .. (((idx % #names) + 1)) .. "/" .. #names .. ")")
+    end)
+    addButton(configTab, "Simpan Config", "Save", function() Cfg.save(Cfg.selected) end)
+    addButton(configTab, "Muat Config", "Load", function() Cfg.load(Cfg.selected) end)
+    addButton(configTab, "Hapus Config", "Delete", function() Cfg.delete(Cfg.selected) end)
+    addButton(configTab, "Kembali ke Bawaan", "Reset", function() Cfg.reset() end)
+
+    addSection(configTab, "Otomatis")
+    addToggle(configTab, "Auto Load saat Mulai", "cfgAutoLoad")
+    addToggle(configTab, "Auto Save (tiap 10 detik)", "cfgAutoSave")
+    App.settingCallbacks["cfgAutoLoad"] = function() saveMeta() end
+    App.settingCallbacks["cfgAutoSave"] = function(on)
+        saveMeta()
+        if on then Cfg.save(Cfg.selected, true) end
+    end
+
+    addSection(configTab, "Bagikan")
+    addButton(configTab, "Export ke Clipboard", "Export", function() Cfg.export() end)
+    local importBox = addTextBox(configTab, "Tempel JSON", "tempel di sini", "", nil)
+    addButton(configTab, "Import dari JSON", "Import", function()
+        if Cfg.import(importBox.Text) then importBox.Text = "" end
+    end)
+
+    -- Auto save berkala dan saat skrip ditutup
+    task.spawn(function()
+        local last = signature()
+        while not App.destroyed do
+            task.wait(10)
+            if App.destroyed then break end
+            if Settings.cfgAutoSave then
+                local now = signature()
+                if now ~= last then
+                    last = now
+                    Cfg.save(Cfg.selected, true)
+                end
+            end
+        end
+    end)
+    table.insert(App.cleanupCallbacks, function()
+        if Settings.cfgAutoSave then pcall(Cfg.save, Cfg.selected, true) end
+    end)
+end
 
     selectTab(combatTab)
 
@@ -5140,4 +5536,11 @@ pcall(function()
         pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND) end)
         PGENV.EVA_HiddenDashStart = nil
     end)
+end)
+
+-- Auto load config setelah semua fitur terpasang
+task.delay(0.8, function()
+    if App.Config and not App.destroyed then
+        pcall(App.Config.autoLoad)
+    end
 end)
