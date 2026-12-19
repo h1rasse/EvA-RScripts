@@ -2896,7 +2896,22 @@ pcall(function()
                 local orig = mod._evaOrigParry
                 mod.Parry = function(self, ...)
                     seen(self)
-                    return orig(self, ...)
+                    local c = LocalPlayer.Character
+                    task.delay(1.6, function()
+                        pcall(function()
+                            if type(self) == "table" and self.isParryResolving then
+                                self.isParryResolving = false
+                                if type(self._refreshVisual) == "function" then self:_refreshVisual() end
+                            end
+                        end)
+                    end)
+                    local r1, r2 = pcall(orig, self, ...)
+                    pcall(function()
+                        local cleanup = PGENV.EVA_ParryCleanup
+                        if cleanup and c == LocalPlayer.Character then cleanup(c, false) end
+                    end)
+                    if not r1 then error(r2, 0) end
+                    return r2
                 end
             end
             parryHooked = true
@@ -3088,6 +3103,31 @@ pcall(function()
         if facing then SurvivorFacing = require(facing) end
     end)
 
+    -- Bersihkan sisa state parry (port G() dari vd.lua) supaya animasi jalan tidak macet
+    local function parryCleanup(char, obj, full)
+        if not char or not char.Parent then return end
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local root = char:FindFirstChild("HumanoidRootPart")
+        pcall(function()
+            if full and obj then
+                if obj.parryTrack then pcall(function() obj.parryTrack:Stop(0.1) end) end
+                if obj.slow and obj.slow.Fire then pcall(function() obj.slow:Fire(1, 0) end) end
+            end
+            if root and CollectionService:HasTag(root, "doing action") then
+                CollectionService:RemoveTag(root, "doing action")
+            end
+            if char:GetAttribute("overridelookscript") == true then
+                char:SetAttribute("overridelookscript", false)
+            end
+            local down = char:GetAttribute("Knocked") == true or char:GetAttribute("IsCarried") == true
+                or char:GetAttribute("IsHooked") == true
+            local interact = char:FindFirstChild("CheckInterractable")
+            local busy = interact and (interact:GetAttribute("isVaulting") == true or interact:GetAttribute("isSliding") == true)
+            if hum and hum.Parent and not down and not busy then hum.AutoRotate = true end
+        end)
+    end
+    PGENV.EVA_ParryCleanup = function(char, full) parryCleanup(char, parryObj, full) end
+
     local function lockFacing(char, root, hum, targetRoot, obj, duration)
         parryLockToken = parryLockToken + 1
         local token = parryLockToken
@@ -3096,16 +3136,24 @@ pcall(function()
         local startHealth = hum and hum.Health or 100
         if hum then hum.AutoRotate = false end
         local conn
-        local function release(skipAutoRotate)
+        local function release(skipAutoRotate, full)
             if conn then conn:Disconnect(); conn = nil end
-            if hum and hum.Parent and not skipAutoRotate then
-                local interact = char:FindFirstChild("CheckInterractable")
-                local busy = interact and (interact:GetAttribute("isVaulting") == true or interact:GetAttribute("isSliding") == true)
-                if not busy then hum.AutoRotate = true end
+            if not skipAutoRotate then
+                parryCleanup(char, obj, full == true)
+                -- cek ulang sebentar lagi: pastikan tidak ada state macet
+                task.delay(0.35, function()
+                    if token == parryLockToken then
+                        local o = obj
+                        if o and o.isParryResolving and not (o.parryTrack and o.parryTrack.IsPlaying) then
+                            o.isParryResolving = false
+                        end
+                        parryCleanup(char, o, false)
+                    end
+                end)
             end
         end
         conn = RunService.Heartbeat:Connect(function()
-            if token ~= parryLockToken or not root.Parent or not targetRoot.Parent then release(token ~= parryLockToken) return end
+            if token ~= parryLockToken or not root.Parent or not targetRoot.Parent then release(token ~= parryLockToken, false) return end
             local elapsed = tick() - startedAt
             local landed = (char:GetAttribute("ParryLands") or 0) > lands
             local damaged = hum and hum.Parent and hum.Health < startHealth - 0.5
@@ -3124,7 +3172,7 @@ pcall(function()
                     root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
                 end
             else
-                release(false)
+                release(false, landed or damaged or down)
             end
         end)
     end
