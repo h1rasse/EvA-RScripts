@@ -80,6 +80,7 @@ gunAimbotPart = "Head",        -- Head / Torso
 gunAimbotTeamCheck = true,
 gunAimbotWallCheck = true,
 gunAimbotVisibleOnly = true,
+gunAimbotDebug = false,
 gunAimbotPrediction = 0.12,
 
 noRecoil = false,
@@ -920,7 +921,8 @@ addToggle(combatTab, "Parry Debug (Console)", "ParryDebug")
 
     -- Tab 4: Aimbot [AIMBOT]
 addSection(aimbotTab, "Gun Helpers")
-addToggle(aimbotTab, "Gun Aimbot", "gunAimbot")
+addToggle(aimbotTab, "Gun Silent Aim (Twist of Fate)", "gunAimbot")
+addToggle(aimbotTab, "Silent Aim Debug (Console)", "gunAimbotDebug")
 addCycle(aimbotTab, "Aimbot Mode", "gunAimbotMode", { "Auto", "Hold", "Toggle" })
 addCycle(aimbotTab, "Aimbot Key", "gunAimbotKey", { "E", "Q", "R", "F", "G", "V", "C", "X" })
 addStepper(aimbotTab, "Aimbot FOV", "gunAimbotFOV", 40, 400, " px", 10)
@@ -4632,6 +4634,8 @@ pcall(function()
         return eye, muzzle
     end
 
+    local gunStats = nil
+    local lastGunDebug = 0
     local function pickGunTarget(eye, muzzle)
         local cam = workspace.CurrentCamera
         if not cam then return nil end
@@ -4643,11 +4647,15 @@ pcall(function()
         local preferHead = Settings.gunAimbotPart ~= "Torso"
         local bestScore = math.huge
         local bestChar, bestPart, bestPos, bestCenter
+        local st = { players = 0, targetable = 0, inFov = 0, blocked = 0 }
+        gunStats = st
 
         for _, plr in ipairs(Players:GetPlayers()) do
             local tc = plr.Character
+            if plr ~= LocalPlayer then st.players = st.players + 1 end
             if plr ~= LocalPlayer and tc and isTargetable(plr, tc, "auto")
                 and tc:GetAttribute("Knocked") ~= true then
+                st.targetable = st.targetable + 1
                 local torso = tc:FindFirstChild("UpperTorso") or tc:FindFirstChild("Torso")
                 local head = tc:FindFirstChild("Head")
                 local hrp = tc:FindFirstChild("HumanoidRootPart")
@@ -4683,8 +4691,11 @@ pcall(function()
                         local inFov = on and screen.Z > 0
                             and (Vector2.new(screen.X, screen.Y) - center).Magnitude <= fovPx
                         if inFov then
+                            st.inFov = st.inFov + 1
                             local from = (dist < 0.85) and eye or muzzle
-                            if (not needVisible) or (not isBlocked(from, pos, tc)) then
+                            local blockedNow = needVisible and isBlocked(from, pos, tc)
+                            if blockedNow then st.blocked = st.blocked + 1 end
+                            if not blockedNow then
                                 local score = (dist - look:Dot((pos - from).Unit) * 28) + bonus + stunned
                                 if score < bestScore then
                                     bestScore = score
@@ -4707,6 +4718,13 @@ pcall(function()
         if not root then return nil end
         local eye, muzzle = gunOrigins(char, root)
         local tchar, part, pos, isCenter = pickGunTarget(eye, muzzle)
+        if Settings.gunAimbotDebug and tick() - lastGunDebug > 0.3 then
+            lastGunDebug = tick()
+            local st = gunStats or {}
+            print(string.format("[EVA SilentAim] pemain=%s target sah=%s dalam FOV=%s terhalang=%s | hasil=%s | local killer=%s",
+                tostring(st.players), tostring(st.targetable), tostring(st.inFov), tostring(st.blocked),
+                tchar and tchar.Name or "tidak ada target", tostring(Helpers.isLocalKiller())))
+        end
         if not (tchar and part and pos) then return nil end
 
         local from = ((pos - muzzle).Magnitude < 0.85) and eye or muzzle
@@ -5046,6 +5064,7 @@ pcall(function()
             m.aimDirection = function(char, a, ...)
                 local result = orig(char, a, ...)
                 if char == LocalPlayer.Character then
+                    if Settings.gunAimbotDebug then print("[EVA SilentAim] aimDirection dipanggil (menembak)") end
                     local handler = GENV.EVA_GunAimHandler
                     if handler then
                         local ok, dir = pcall(handler)
@@ -5055,6 +5074,16 @@ pcall(function()
                     end
                 end
                 return result
+            end
+            if type(m.own) == "function" then
+                m._evaOrigOwn = m._evaOrigOwn or m.own
+                local origOwn = m._evaOrigOwn
+                m.own = function(char, a, dir, ...)
+                    if char == LocalPlayer.Character and Settings.gunAimbotDebug then
+                        print("[EVA SilentAim] own dipanggil, arah asli=" .. tostring(dir))
+                    end
+                    return origOwn(char, a, dir, ...)
+                end
             end
             tofHooked = true
         end)
@@ -5135,8 +5164,7 @@ pcall(function()
 
         -- Gun (Twist of Fate)
         -- Kamera hanya dipakai kalau hook arah tembakan tidak ada (cadangan) atau mode Hold/Toggle
-        local camAim = Settings.gunAimbot and gunAimActive(char)
-            and (tofHooked == false or Settings.gunAimbotMode ~= "Auto")
+        local camAim = Settings.gunAimbot and gunAimActive(char) and tofHooked == false
         if camAim then
             local target = findBestTarget(
                 Settings.gunAimbotFOV, Settings.gunAimbotPart, Settings.gunAimbotWallCheck, "auto")
