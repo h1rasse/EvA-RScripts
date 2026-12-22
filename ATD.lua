@@ -97,7 +97,7 @@ lungeLockVisible = true,
     AutoParry = false,
     DrawCircle = true,
     ParryRange = 18,
-    ParrySpeed = 55,
+    ParrySpeed = 75,
     ParryMode = "Auto", -- Auto / PC / Mobile
 
     -- Complete Auto Skill Check (from vd.lua)
@@ -7210,6 +7210,48 @@ end
             lastHc = now
             pcall(Hc)
         end
+    end))
+
+    -- Penjaga anti-macet: setelah kunci parry selesai (berhasil atau gagal), bersihkan sisa status
+    -- supaya animasi jalan tidak stuck (tag "doing action", overridelookscript, AutoRotate, animasi parry).
+    local function parryCleanup(stopTracks)
+        local ch = N.Character
+        if not ch or not ch.Parent then return end
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        local root = ch:FindFirstChild("HumanoidRootPart")
+        if (tonumber(_G["_fAstParryActiveUntil"]) or 0) > tick() then return end
+        local down = ch:GetAttribute("Knocked") == true or ch:GetAttribute("IsCarried") == true
+            or ch:GetAttribute("IsHooked") == true
+        if down then return end
+        local inter = ch:FindFirstChild("CheckInterractable")
+        local busy = inter and (inter:GetAttribute("isVaulting") == true or inter:GetAttribute("isSliding") == true
+            or inter:GetAttribute("isRepairing") == true or inter:GetAttribute("isHealing") == true
+            or inter:GetAttribute("isUnhooking") == true)
+        if busy then return end
+        pcall(function()
+            if root and R:HasTag(root, "doing action") then R:RemoveTag(root, "doing action") end
+            if ch:GetAttribute("overridelookscript") == true then ch:SetAttribute("overridelookscript", false) end
+            if hum and not hum.AutoRotate then hum.AutoRotate = true end
+            if stopTracks and hum then
+                local animator = hum:FindFirstChildOfClass("Animator")
+                if animator then
+                    for _, tr in ipairs(animator:GetPlayingAnimationTracks()) do
+                        local nm = ((tr.Animation and tr.Animation.Name) or tr.Name or ""):lower()
+                        if nm:find("parry") then tr:Stop(0.1) end
+                    end
+                end
+            end
+        end)
+    end
+    local wasActive = false
+    track(RunService.Heartbeat:Connect(function()
+        if App.destroyed or not Settings.AutoParry then return end
+        local active = (tonumber(_G["_fAstParryActiveUntil"]) or 0) > tick()
+        if wasActive and not active then
+            task.delay(0.25, function() parryCleanup(false) end)
+            task.delay(0.9, function() parryCleanup(true) end)
+        end
+        wasActive = active
     end))
 
     -- Callback pengaturan (seperti toggle UI di vd.lua)
