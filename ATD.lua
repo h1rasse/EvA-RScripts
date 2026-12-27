@@ -95,6 +95,8 @@ lungeLock = false,
 lungeLockRange = 22,
 lungeLockVisible = true,
     AutoParry = false,
+    ParryV2 = true,
+    ItemCdDebug = false,
     DrawCircle = true,
     ParryRange = 18,
     ParrySpeed = 75,
@@ -152,9 +154,9 @@ mySpearTrajectory = false,
 }
 
 local Theme = {
-    Bg = Color3.fromRGB(11, 11, 13),
-    Surface = Color3.fromRGB(18, 18, 22),
-    Card = Color3.fromRGB(22, 22, 27),
+    Bg = Color3.fromRGB(18, 18, 20),
+    Surface = Color3.fromRGB(24, 24, 27),
+    Card = Color3.fromRGB(32, 32, 36),
     Border = Color3.fromRGB(46, 46, 56),
     Divider = Color3.fromRGB(34, 34, 42),
     White = Color3.fromRGB(248, 248, 250),
@@ -199,7 +201,11 @@ local Helpers = {}
 do
     local cachedMobile, cachedMobileAt = nil, 0
 
+    -- Sekali terdeteksi mobile, tetap mobile (atribut "platform" bisa berubah)
+    local everMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+
     function Helpers.isMobile()
+        if everMobile then return true end
         local now = os.clock()
         if cachedMobile ~= nil and (now - cachedMobileAt) < 5 then
             return cachedMobile
@@ -208,6 +214,7 @@ do
         local platform = LocalPlayer:GetAttribute("platform")
         cachedMobile = (platform == "Mobile")
             or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled)
+        if cachedMobile then everMobile = true end
         return cachedMobile
     end
 
@@ -316,397 +323,334 @@ espFolder.Name = "OverlayVisuals"
 espFolder.Parent = gui
 
 do
-    local PANEL_WIDTH = 340
-    local PANEL_HEIGHT = 360
-    local HEADER_HEIGHT = 42
-    local BASE_SCALE = 1 / 1.5 -- 1.5x smaller on screen (~227x240)
+    local PANEL_WIDTH = 500
+    local PANEL_HEIGHT = 310
+    local SIDE_WIDTH = 58
+    local HEADER_HEIGHT = 44
+    local BASE_SCALE = 0.75
 
-    local main = Instance.new("Frame")
-    main.Name = "Main"
-    main.AnchorPoint = Vector2.new(0.5, 0.5)
-    main.Size = UDim2.fromOffset(PANEL_WIDTH, PANEL_HEIGHT)
-    main.Position = UDim2.fromScale(0.5, 0.5)
-    main.BackgroundColor3 = Theme.Bg
-    main.BorderSizePixel = 0
-    main.Active = true
-    main.ZIndex = 10
-    main.Parent = gui
-    Instance.new("UICorner", main).CornerRadius = UDim.new(0, 14)
-    addStroke(main, Theme.Border, 1.4)
+    local CHIP_ON = Color3.fromRGB(162, 162, 159)
+    local CHIP_TEXT_ON = Color3.fromRGB(45, 45, 48)
+    -- toggle utama tampil sebagai kartu besar dengan tombol power
+    local BIG_TOGGLES = {
+        AutoParry = true, AutoSkillCheck = true, espEnabled = true,
+        gunAimbot = true, lungeLock = true, chamsEnabled = true,
+    }
 
-    local mainScale = Instance.new("UIScale")
-    mainScale.Scale = BASE_SCALE * 0.85
-    mainScale.Parent = main
+    local function make(class, props, parent)
+        local obj = Instance.new(class)
+        for k, v in pairs(props) do obj[k] = v end
+        obj.Parent = parent
+        return obj
+    end
 
-    -- Transparent Header (no square corners poking outside rounded border)
-    local top = Instance.new("Frame")
-    top.Name = "Header"
-    top.Size = UDim2.new(1, 0, 0, HEADER_HEIGHT)
-    top.BackgroundTransparency = 1
-    top.BorderSizePixel = 0
-    top.Parent = main
+    local function round(obj, radius)
+        make("UICorner", { CornerRadius = radius and UDim.new(0, radius) or UDim.new(1, 0) }, obj)
+        return obj
+    end
 
-    local dot = Instance.new("Frame")
-    dot.Size = UDim2.fromOffset(7, 7)
-    dot.Position = UDim2.new(0, 14, 0.5, -3)
-    dot.BackgroundColor3 = Theme.White
-    dot.BorderSizePixel = 0
-    dot.Parent = top
-    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+    local function shape(parent, x, y, w, h, radius, outline)
+        local f = make("Frame", {
+            Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h),
+            BackgroundColor3 = Theme.TextMuted, BorderSizePixel = 0,
+            BackgroundTransparency = outline and 1 or 0,
+        }, parent)
+        round(f, radius)
+        if outline then addStroke(f, Theme.TextMuted, 1.6) end
+        return f
+    end
 
-    local title = Instance.new("TextLabel")
-    title.BackgroundTransparency = 1
-    title.Position = UDim2.fromOffset(27, 0)
-    title.Size = UDim2.new(1, -104, 1, 0)
-    title.Font = Enum.Font.GothamBold
-    title.Text = "EVA | VIOLANCE DISTRICT"
-    title.TextColor3 = Theme.TextPrimary
-    title.TextSize = 12.5
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Parent = top
+    local function runCallback(key)
+        local cb = App.settingCallbacks[key]
+        if cb then pcall(cb, Settings[key]) end
+    end
 
-    local headerDivider = Instance.new("Frame")
-    headerDivider.Size = UDim2.new(1, -24, 0, 1)
-    headerDivider.Position = UDim2.fromOffset(12, HEADER_HEIGHT - 1)
-    headerDivider.BackgroundColor3 = Theme.Divider
-    headerDivider.BorderSizePixel = 0
-    headerDivider.Parent = top
+    local main = make("Frame", {
+        Name = "Main", AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.fromOffset(PANEL_WIDTH, PANEL_HEIGHT), Position = UDim2.fromScale(0.5, 0.5),
+        BackgroundColor3 = Theme.Bg, BorderSizePixel = 0, Active = true, ZIndex = 10,
+    }, gui)
+    round(main, 20)
+    addStroke(main, Theme.Border, 1)
+
+    local mainScale = make("UIScale", { Scale = BASE_SCALE * 0.85 }, main)
+
+    -- Sidebar
+    local side = make("Frame", {
+        Name = "Sidebar", Size = UDim2.new(0, SIDE_WIDTH, 1, 0),
+        BackgroundColor3 = Theme.Black, BorderSizePixel = 0,
+    }, main)
+    round(side, 20)
+    make("Frame", { -- meratakan sisi kanan sidebar
+        Position = UDim2.new(1, -20, 0, 0), Size = UDim2.new(0, 20, 1, 0),
+        BackgroundColor3 = Theme.Black, BorderSizePixel = 0,
+    }, side)
+
+    local logo = shape(side, 20, 14, 18, 18, 3, true)
+    logo.Rotation = 45
+
+    local nav = make("Frame", {
+        Position = UDim2.fromOffset(0, 54), Size = UDim2.new(1, 0, 1, -62),
+        BackgroundTransparency = 1,
+    }, side)
+    make("UIListLayout", {
+        Padding = UDim.new(0, 8), HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, nav)
+
+    -- Header
+    local top = make("Frame", {
+        Name = "Header", Position = UDim2.fromOffset(SIDE_WIDTH, 0),
+        Size = UDim2.new(1, -SIDE_WIDTH, 0, HEADER_HEIGHT), BackgroundTransparency = 1,
+    }, main)
+
+    local title = make("TextLabel", {
+        BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 0),
+        Size = UDim2.new(1, -100, 1, 0), Font = Enum.Font.GothamBold, Text = "",
+        TextColor3 = Theme.TextPrimary, TextSize = 16, TextXAlignment = Enum.TextXAlignment.Left,
+    }, top)
 
     local function makeHeaderBtn(text, rightOffset)
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.fromOffset(26, 26)
-        btn.Position = UDim2.new(1, rightOffset, 0.5, -13)
-        btn.BackgroundColor3 = Theme.Card
-        btn.BorderSizePixel = 0
-        btn.Font = Enum.Font.GothamBold
-        btn.Text = text
-        btn.TextColor3 = Theme.TextPrimary
-        btn.TextSize = 14
-        btn.AutoButtonColor = false
-        btn.Parent = top
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
-        addStroke(btn, Theme.Border, 1)
+        local btn = make("TextButton", {
+            Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, rightOffset, 0.5, -13),
+            BackgroundColor3 = Theme.Card, BorderSizePixel = 0, Font = Enum.Font.GothamBold,
+            Text = text, TextColor3 = Theme.TextMuted, TextSize = 15, AutoButtonColor = false,
+        }, top)
+        round(btn)
         return btn
     end
 
-    local minBtn = makeHeaderBtn("–", -66)
-    local closeBtn = makeHeaderBtn("×", -36)
+    local minBtn = makeHeaderBtn("–", -68)
+    local closeBtn = makeHeaderBtn("×", -38)
 
-    -- Tab Bar (Horizontal Scrollable)
-    local TAB_WIDTH = 94
-    local TAB_GAP = 4
-    local TAB_PAD = 3
-    local TAB_VIEW_WIDTH = PANEL_WIDTH - 24
-
-    local tabBar = Instance.new("Frame")
-    tabBar.Name = "TabBar"
-    tabBar.Position = UDim2.fromOffset(12, HEADER_HEIGHT + 8)
-    tabBar.Size = UDim2.new(1, -24, 0, 32)
-    tabBar.BackgroundColor3 = Theme.Surface
-    tabBar.BorderSizePixel = 0
-    tabBar.ClipsDescendants = true
-    tabBar.Parent = main
-    Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
-    addStroke(tabBar, Theme.Border, 1)
-
-    local tabScroll = Instance.new("ScrollingFrame")
-    tabScroll.Name = "TabScroll"
-    tabScroll.Size = UDim2.fromScale(1, 1)
-    tabScroll.BackgroundTransparency = 1
-    tabScroll.BorderSizePixel = 0
-    tabScroll.ClipsDescendants = true
-    tabScroll.ScrollingDirection = Enum.ScrollingDirection.X
-    tabScroll.ScrollBarThickness = 0
-    tabScroll.CanvasSize = UDim2.fromOffset(0, 0)
-    pcall(function() tabScroll.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable end)
-    tabScroll.Parent = tabBar
-
-    local tabPadding = Instance.new("UIPadding")
-    tabPadding.PaddingLeft = UDim.new(0, TAB_PAD)
-    tabPadding.PaddingRight = UDim.new(0, TAB_PAD)
-    tabPadding.PaddingTop = UDim.new(0, TAB_PAD)
-    tabPadding.PaddingBottom = UDim.new(0, TAB_PAD)
-    tabPadding.Parent = tabScroll
-
-    local tabLayout = Instance.new("UIListLayout")
-    tabLayout.FillDirection = Enum.FillDirection.Horizontal
-    tabLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
-    tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-    tabLayout.Padding = UDim.new(0, TAB_GAP)
-    tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    tabLayout.Parent = tabScroll
-
-    -- PC Mouse Drag & Wheel support for horizontal TabBar scrolling (Mobile uses native touch scroll)
-    local tabDragging = false
-    local tabDragMoved = false
-    local tabDragStartX = 0
-    local tabStartCanvasX = 0
-    local tabBarHover = false
-
-    local function beginTabDrag(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 then
-            tabDragging = true
-            tabDragMoved = false
-            tabDragStartX = input.Position.X
-            tabStartCanvasX = tabScroll.CanvasPosition.X
-        end
-    end
-
-    track(tabScroll.InputBegan:Connect(beginTabDrag))
-    track(tabBar.MouseEnter:Connect(function() tabBarHover = true end))
-    track(tabBar.MouseLeave:Connect(function() tabBarHover = false end))
-
-    track(UserInputService.InputChanged:Connect(function(input)
-        if tabDragging and input.UserInputType == Enum.UserInputType.MouseMovement then
-            local scale = math.max(mainScale.Scale, 0.1)
-            local dx = (input.Position.X - tabDragStartX) / scale
-            if math.abs(dx) > 5 then
-                tabDragMoved = true
-            end
-            if tabDragMoved then
-                local maxX = math.max(0, tabScroll.CanvasSize.X.Offset - TAB_VIEW_WIDTH)
-                tabScroll.CanvasPosition = Vector2.new(math.clamp(tabStartCanvasX - dx, 0, maxX), 0)
-            end
-        elseif tabBarHover and input.UserInputType == Enum.UserInputType.MouseWheel then
-            local maxX = math.max(0, tabScroll.CanvasSize.X.Offset - TAB_VIEW_WIDTH)
-            local targetX = math.clamp(tabScroll.CanvasPosition.X - (input.Position.Z * 42), 0, maxX)
-            TweenService:Create(
-                tabScroll,
-                TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-                { CanvasPosition = Vector2.new(targetX, 0) }
-            ):Play()
-        end
-    end))
-
-    track(UserInputService.InputEnded:Connect(function(input)
-        if tabDragging and input.UserInputType == Enum.UserInputType.MouseButton1 then
-            tabDragging = false
-            task.defer(function()
-                tabDragMoved = false
-            end)
-        end
-    end))
-
-    -- Pages Container
-    local pagesHolder = Instance.new("Frame")
-    pagesHolder.Name = "Pages"
-    pagesHolder.Position = UDim2.fromOffset(0, HEADER_HEIGHT + 46)
-    pagesHolder.Size = UDim2.new(1, 0, 1, -(HEADER_HEIGHT + 58))
-    pagesHolder.BackgroundTransparency = 1
-    pagesHolder.ClipsDescendants = true
-    pagesHolder.Parent = main
+    local pagesHolder = make("Frame", {
+        Name = "Pages", Position = UDim2.fromOffset(SIDE_WIDTH, HEADER_HEIGHT),
+        Size = UDim2.new(1, -SIDE_WIDTH, 1, -(HEADER_HEIGHT + 8)),
+        BackgroundTransparency = 1, ClipsDescendants = true,
+    }, main)
 
     local tabs = {}
 
     local function selectTab(target)
+        title.Text = target.name
         for _, t in ipairs(tabs) do
             local isSelected = (t == target)
             t.page.Visible = isSelected
-            TweenService:Create(t.button, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                BackgroundColor3 = isSelected and Theme.White or Theme.Surface,
-                BackgroundTransparency = isSelected and 0 or 1,
-                TextColor3 = isSelected and Theme.Black or Theme.TextMuted,
-            }):Play()
+            t.button.BackgroundTransparency = isSelected and 0 or 1
+            local color = isSelected and Theme.White or Theme.TextMuted
+            for _, obj in ipairs(t.button:GetDescendants()) do
+                if obj:IsA("UIStroke") then
+                    obj.Color = color
+                elseif obj:IsA("Frame") then
+                    obj.BackgroundColor3 = color
+                end
+            end
         end
+    end
 
-        -- Auto-scroll selected tab into view horizontally
-        local tabLeft = TAB_PAD + (target.index - 1) * (TAB_WIDTH + TAB_GAP)
-        local tabRight = tabLeft + TAB_WIDTH
-        local curX = tabScroll.CanvasPosition.X
-        local maxX = math.max(0, tabScroll.CanvasSize.X.Offset - TAB_VIEW_WIDTH)
-        local newX = curX
-
-        if (tabLeft - TAB_PAD) < curX then
-            newX = math.max(0, tabLeft - TAB_PAD)
-        elseif (tabRight + TAB_PAD) > (curX + TAB_VIEW_WIDTH) then
-            newX = math.min(maxX, tabRight + TAB_PAD - TAB_VIEW_WIDTH)
-        end
-
-        if newX ~= curX then
-            TweenService:Create(
-                tabScroll,
-                TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-                { CanvasPosition = Vector2.new(newX, 0) }
-            ):Play()
+    local function drawIcon(btn, name)
+        local box = make("Frame", {
+            Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(18, 18),
+            BackgroundTransparency = 1,
+        }, btn)
+        if name == "Combat" then
+            for _, p in ipairs({ { 1, 1 }, { 10, 1 }, { 1, 10 }, { 10, 10 } }) do
+                shape(box, p[1], p[2], 7, 7, 2)
+            end
+        elseif name == "Player ESP" then
+            shape(box, 6, 1, 6, 6, nil, true)
+            shape(box, 3, 11, 12, 7, 4, true)
+        elseif name == "World ESP" then
+            local roof = shape(box, 4, 3, 10, 10, 2, true)
+            roof.Rotation = 45
+            shape(box, 3, 9, 12, 8, 2, true)
+        elseif name == "Aimbot" then
+            shape(box, 2, 2, 14, 14, nil, true)
+            shape(box, 7, 7, 4, 4)
+        else -- Config (gear)
+            for _, p in ipairs({ { 7, 0 }, { 7, 14 }, { 0, 7 }, { 14, 7 } }) do
+                shape(box, p[1], p[2], 4, 4, 1)
+            end
+            shape(box, 4, 4, 10, 10, nil, true)
         end
     end
 
     local function createTab(name)
         local idx = #tabs + 1
 
-        local btn = Instance.new("TextButton")
-        btn.Name = "Tab_" .. name
-        btn.LayoutOrder = idx
-        btn.Size = UDim2.new(0, TAB_WIDTH, 1, 0)
-        btn.BackgroundColor3 = Theme.Surface
-        btn.BackgroundTransparency = 1
-        btn.BorderSizePixel = 0
-        btn.Font = Enum.Font.GothamBold
-        btn.Text = name
-        btn.TextColor3 = Theme.TextMuted
-        btn.TextSize = 11.5
-        btn.AutoButtonColor = false
-        btn.Parent = tabScroll
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        local btn = make("TextButton", {
+            Name = "Tab_" .. name, LayoutOrder = idx, Size = UDim2.fromOffset(38, 34),
+            BackgroundColor3 = Theme.Card, BackgroundTransparency = 1,
+            BorderSizePixel = 0, Text = "", AutoButtonColor = false,
+        }, nav)
+        round(btn, 10)
+        drawIcon(btn, name)
 
-        local totalW = (TAB_PAD * 2) + (idx * TAB_WIDTH) + (math.max(0, idx - 1) * TAB_GAP)
-        tabScroll.CanvasSize = UDim2.fromOffset(totalW, 0)
-
-        local scroll = Instance.new("ScrollingFrame")
-        scroll.Name = "Page_" .. name
-        scroll.Size = UDim2.fromScale(1, 1)
-        scroll.BackgroundTransparency = 1
-        scroll.BorderSizePixel = 0
-        scroll.ClipsDescendants = true
-        scroll.ScrollingDirection = Enum.ScrollingDirection.Y
-        scroll.ScrollBarThickness = 2
-        scroll.ScrollBarImageColor3 = Theme.White
-        scroll.ScrollBarImageTransparency = 0.55
-        scroll.CanvasSize = UDim2.fromOffset(0, 0)
-        pcall(function() scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y end)
-        scroll.Visible = false
-        scroll.Parent = pagesHolder
-
-        local pad = Instance.new("UIPadding")
-        pad.PaddingLeft = UDim.new(0, 12)
-        pad.PaddingRight = UDim.new(0, 12)
-        pad.PaddingTop = UDim.new(0, 2)
-        pad.PaddingBottom = UDim.new(0, 8)
-        pad.Parent = scroll
-
-        local layout = Instance.new("UIListLayout")
-        layout.Padding = UDim.new(0, 6)
-        layout.SortOrder = Enum.SortOrder.LayoutOrder
-        layout.Parent = scroll
+        local scroll = make("ScrollingFrame", {
+            Name = "Page_" .. name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+            BorderSizePixel = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
+            ScrollBarThickness = 2, ScrollBarImageTransparency = 0.6,
+            CanvasSize = UDim2.fromOffset(0, 0), Visible = false,
+        }, pagesHolder)
+        make("UIPadding", {
+            PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14),
+            PaddingTop = UDim.new(0, 2), PaddingBottom = UDim.new(0, 8),
+        }, scroll)
+        local layout = make("UIListLayout", {
+            Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder,
+        }, scroll)
 
         track(layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-            scroll.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y + 14)
+            -- AbsoluteContentSize ikut UIScale, CanvasSize tidak
+            local scale = math.max(mainScale.Scale, 0.1)
+            scroll.CanvasSize = UDim2.fromOffset(0, layout.AbsoluteContentSize.Y / scale + 14)
         end))
 
         local tabObj = { index = idx, name = name, button = btn, page = scroll, layout = layout }
         table.insert(tabs, tabObj)
-
-        track(btn.InputBegan:Connect(beginTabDrag))
-        track(btn.MouseButton1Click:Connect(function()
-            if tabDragMoved then return end
-            selectTab(tabObj)
-        end))
-
+        track(btn.MouseButton1Click:Connect(function() selectTab(tabObj) end))
         return tabObj
     end
 
     local function addSection(tabObj, text)
-        local label = Instance.new("TextLabel")
-        label.Size = UDim2.new(1, 0, 0, 18)
-        label.BackgroundTransparency = 1
-        label.Font = Enum.Font.GothamBold
-        label.Text = string.upper(text)
-        label.TextColor3 = Theme.TextMuted
-        label.TextSize = 10.5
-        label.TextXAlignment = Enum.TextXAlignment.Left
-        label.Parent = tabObj.page
-        return label
+        tabObj.grid = nil
+        return make("TextLabel", {
+            Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, Font = Enum.Font.GothamMedium,
+            Text = text, TextColor3 = Theme.TextMuted, TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, tabObj.page)
     end
 
     local function addRow(tabObj, labelText)
-        local row = Instance.new("Frame")
-        row.Size = UDim2.new(1, 0, 0, 38)
-        row.BackgroundColor3 = Theme.Card
-        row.BorderSizePixel = 0
-        row.Parent = tabObj.page
-        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
-        addStroke(row, Theme.Border, 1)
-
-        local label = Instance.new("TextLabel")
-        label.BackgroundTransparency = 1
-        label.Position = UDim2.fromOffset(12, 0)
-        label.Size = UDim2.new(1, -110, 1, 0)
-        label.Font = Enum.Font.GothamMedium
-        label.Text = labelText
-        label.TextColor3 = Theme.TextPrimary
-        label.TextSize = 12
-        label.TextXAlignment = Enum.TextXAlignment.Left
-        label.Parent = row
-
+        tabObj.grid = nil
+        local row = make("Frame", {
+            Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = Theme.Card, BorderSizePixel = 0,
+        }, tabObj.page)
+        round(row, 12)
+        make("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.fromOffset(14, 0),
+            Size = UDim2.new(1, -120, 1, 0), Font = Enum.Font.GothamMedium, Text = labelText,
+            TextColor3 = Theme.TextPrimary, TextSize = 12.5, TextXAlignment = Enum.TextXAlignment.Left,
+        }, row)
         return row
     end
 
-    local function addToggle(tabObj, labelText, settingKey)
-        local row = addRow(tabObj, labelText)
-
-        local switch = Instance.new("TextButton")
-        switch.Size = UDim2.fromOffset(38, 20)
-        switch.Position = UDim2.new(1, -50, 0.5, -10)
-        switch.BackgroundColor3 = Theme.TrackOff
-        switch.BorderSizePixel = 0
-        switch.Text = ""
-        switch.AutoButtonColor = false
-        switch.Parent = row
-        Instance.new("UICorner", switch).CornerRadius = UDim.new(1, 0)
-
-        local knob = Instance.new("Frame")
-        knob.Size = UDim2.fromOffset(14, 14)
-        knob.Position = UDim2.fromOffset(3, 3)
-        knob.BackgroundColor3 = Theme.KnobOff
-        knob.BorderSizePixel = 0
-        knob.Parent = switch
-        Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
-
-        local function refresh(instant)
-            local on = Settings[settingKey] == true
-            local goalSwitch = { BackgroundColor3 = on and Theme.White or Theme.TrackOff }
-            local goalKnob = {
-                Position = on and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3),
-                BackgroundColor3 = on and Theme.Black or Theme.KnobOff,
-            }
-            if instant then
-                switch.BackgroundColor3 = goalSwitch.BackgroundColor3
-                knob.Position = goalKnob.Position
-                knob.BackgroundColor3 = goalKnob.BackgroundColor3
-            else
-                local ti = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-                TweenService:Create(switch, ti, goalSwitch):Play()
-                TweenService:Create(knob, ti, goalKnob):Play()
-            end
-        end
-
-        track(switch.MouseButton1Click:Connect(function()
+    local function bindToggle(button, settingKey, refresh)
+        track(button.MouseButton1Click:Connect(function()
             Settings[settingKey] = not Settings[settingKey]
-            refresh(false)
-            local cb = App.settingCallbacks[settingKey]
-            if cb then pcall(cb, Settings[settingKey]) end
+            refresh()
+            runCallback(settingKey)
         end))
-        table.insert(App.uiRefreshers, function() refresh(true) end)
-        refresh(true)
+        table.insert(App.uiRefreshers, refresh)
+        refresh()
     end
 
-    local function addCycle(tabObj, labelText, settingKey, options)
-        local row = addRow(tabObj, labelText)
+    local function addBigToggle(tabObj, labelText, settingKey)
+        tabObj.grid = nil
+        local card = make("TextButton", {
+            Size = UDim2.new(1, 0, 0, 52), BackgroundColor3 = Theme.Card,
+            BorderSizePixel = 0, Text = "", AutoButtonColor = false,
+        }, tabObj.page)
+        round(card, 14)
+        local power = round(make("Frame", {
+            Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(32, 32), BorderSizePixel = 0,
+        }, card))
+        local ring = shape(power, 9, 10, 14, 14, nil, true)
+        local stem = shape(power, 15, 7, 2, 9)
+        make("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.fromOffset(56, 9), Size = UDim2.new(1, -70, 0, 18),
+            Font = Enum.Font.GothamBold, Text = labelText, TextColor3 = Theme.TextPrimary,
+            TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left,
+        }, card)
+        local state = make("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.fromOffset(56, 28), Size = UDim2.new(1, -70, 0, 14),
+            Font = Enum.Font.Gotham, TextColor3 = Theme.TextMuted, TextSize = 11.5,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, card)
 
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.fromOffset(82, 24)
-        btn.Position = UDim2.new(1, -94, 0.5, -12)
-        btn.BackgroundColor3 = Theme.Surface
-        btn.BorderSizePixel = 0
-        btn.Font = Enum.Font.GothamBold
-        btn.TextColor3 = Theme.White
-        btn.TextSize = 11
-        btn.AutoButtonColor = false
-        btn.Parent = row
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-        addStroke(btn, Theme.Border, 1)
+        bindToggle(card, settingKey, function()
+            local on = Settings[settingKey] == true
+            local icon = on and Theme.Black or Theme.TextPrimary
+            state.Text = on and "On" or "Off"
+            power.BackgroundColor3 = on and Theme.White or Theme.TrackOff
+            ring:FindFirstChildOfClass("UIStroke").Color = icon
+            stem.BackgroundColor3 = icon
+        end)
+    end
 
-        local function refresh()
-            btn.Text = tostring(Settings[settingKey])
+    local function addToggle(tabObj, labelText, settingKey)
+        if BIG_TOGGLES[settingKey] then
+            return addBigToggle(tabObj, labelText, settingKey)
         end
+        local grid = tabObj.grid
+        if not grid then
+            grid = make("Frame", {
+                Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+            }, tabObj.page)
+            make("UIGridLayout", {
+                CellSize = UDim2.new(1 / 3, -6, 0, 38), CellPadding = UDim2.fromOffset(8, 8),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+            }, grid)
+            tabObj.grid = grid
+        end
+        local chip = make("TextButton", { BorderSizePixel = 0, Text = "", AutoButtonColor = false }, grid)
+        round(chip, 14)
+        local dot = shape(chip, 11, 16, 6, 6)
+        local label = make("TextLabel", {
+            BackgroundTransparency = 1, Position = UDim2.fromOffset(23, 2), Size = UDim2.new(1, -29, 1, -4),
+            Font = Enum.Font.GothamMedium, Text = labelText, TextSize = 11, TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, chip)
 
-        track(btn.MouseButton1Click:Connect(function()
-            local idx = table.find(options, Settings[settingKey]) or 1
-            Settings[settingKey] = options[(idx % #options) + 1]
-            refresh()
-            local cb = App.settingCallbacks[settingKey]
-            if cb then pcall(cb, Settings[settingKey]) end
-        end))
+        bindToggle(chip, settingKey, function()
+            local on = Settings[settingKey] == true
+            chip.BackgroundColor3 = on and CHIP_ON or Theme.Card
+            label.TextColor3 = on and CHIP_TEXT_ON or Theme.TextPrimary
+            dot.BackgroundColor3 = on and CHIP_TEXT_ON or Theme.TextMuted
+        end)
+    end
+
+    -- pilihan ditampilkan sebagai segmented control
+    local function addCycle(tabObj, labelText, settingKey, options)
+        tabObj.grid = nil
+        local holder = make("Frame", { Size = UDim2.new(1, 0, 0, 52), BackgroundTransparency = 1 }, tabObj.page)
+        make("TextLabel", {
+            BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 14), Font = Enum.Font.Gotham,
+            Text = labelText, TextColor3 = Theme.TextMuted, TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, holder)
+        local bar = make("Frame", {
+            Position = UDim2.fromOffset(0, 18), Size = UDim2.new(1, 0, 0, 34),
+            BackgroundColor3 = Theme.Surface, BorderSizePixel = 0,
+        }, holder)
+        round(bar, 12)
+        make("UIListLayout", {
+            FillDirection = Enum.FillDirection.Horizontal, SortOrder = Enum.SortOrder.LayoutOrder,
+        }, bar)
+
+        local buttons = {}
+        local function refresh()
+            for value, btn in pairs(buttons) do
+                local on = Settings[settingKey] == value
+                btn.BackgroundTransparency = on and 0 or 1
+                btn.TextColor3 = on and Theme.White or Theme.TextMuted
+            end
+        end
+        for i, value in ipairs(options) do
+            local btn = make("TextButton", {
+                LayoutOrder = i, Size = UDim2.new(1 / #options, 0, 1, 0), BackgroundColor3 = Theme.Card,
+                BorderSizePixel = 0, Font = Enum.Font.GothamMedium, Text = tostring(value),
+                TextSize = 12, AutoButtonColor = false,
+            }, bar)
+            round(btn, 12)
+            buttons[value] = btn
+            track(btn.MouseButton1Click:Connect(function()
+                Settings[settingKey] = value
+                refresh()
+                runCallback(settingKey)
+            end))
+        end
         table.insert(App.uiRefreshers, refresh)
         refresh()
     end
@@ -714,60 +658,28 @@ do
     local function addStepper(tabObj, labelText, settingKey, minVal, maxVal, suffix, step)
         local row = addRow(tabObj, labelText)
         local inc = step or 1
-
-        local minus = Instance.new("TextButton")
-        minus.Size = UDim2.fromOffset(24, 24)
-        minus.Position = UDim2.new(1, -108, 0.5, -12)
-        minus.BackgroundColor3 = Theme.Surface
-        minus.BorderSizePixel = 0
-        minus.Font = Enum.Font.GothamBold
-        minus.Text = "–"
-        minus.TextColor3 = Theme.White
-        minus.TextSize = 13
-        minus.AutoButtonColor = false
-        minus.Parent = row
-        Instance.new("UICorner", minus).CornerRadius = UDim.new(0, 6)
-        addStroke(minus, Theme.Border, 1)
-
-        local valLbl = Instance.new("TextLabel")
-        valLbl.BackgroundTransparency = 1
-        valLbl.Size = UDim2.fromOffset(42, 24)
-        valLbl.Position = UDim2.new(1, -80, 0.5, -12)
-        valLbl.Font = Enum.Font.GothamBold
-        valLbl.TextColor3 = Theme.White
-        valLbl.TextSize = 11.5
-        valLbl.Parent = row
-
-        local plus = Instance.new("TextButton")
-        plus.Size = UDim2.fromOffset(24, 24)
-        plus.Position = UDim2.new(1, -36, 0.5, -12)
-        plus.BackgroundColor3 = Theme.Surface
-        plus.BorderSizePixel = 0
-        plus.Font = Enum.Font.GothamBold
-        plus.Text = "+"
-        plus.TextColor3 = Theme.White
-        plus.TextSize = 13
-        plus.AutoButtonColor = false
-        plus.Parent = row
-        Instance.new("UICorner", plus).CornerRadius = UDim.new(0, 6)
-        addStroke(plus, Theme.Border, 1)
-
+        local valLbl = make("TextLabel", {
+            BackgroundTransparency = 1, Size = UDim2.fromOffset(46, 28), Position = UDim2.new(1, -86, 0.5, -14),
+            Font = Enum.Font.GothamBold, TextColor3 = Theme.White, TextSize = 12,
+        }, row)
         local function refresh()
             valLbl.Text = tostring(Settings[settingKey]) .. (suffix or "")
         end
-
-        track(minus.MouseButton1Click:Connect(function()
-            Settings[settingKey] = math.max(minVal, Settings[settingKey] - inc)
-            refresh()
-            local cb = App.settingCallbacks[settingKey]
-            if cb then pcall(cb, Settings[settingKey]) end
-        end))
-        track(plus.MouseButton1Click:Connect(function()
-            Settings[settingKey] = math.min(maxVal, Settings[settingKey] + inc)
-            refresh()
-            local cb = App.settingCallbacks[settingKey]
-            if cb then pcall(cb, Settings[settingKey]) end
-        end))
+        local function stepButton(text, offset, delta)
+            local btn = make("TextButton", {
+                Size = UDim2.fromOffset(28, 28), Position = UDim2.new(1, offset, 0.5, -14),
+                BackgroundColor3 = Theme.TrackOff, BorderSizePixel = 0, Font = Enum.Font.GothamBold,
+                Text = text, TextColor3 = Theme.White, TextSize = 14, AutoButtonColor = false,
+            }, row)
+            round(btn, 9)
+            track(btn.MouseButton1Click:Connect(function()
+                Settings[settingKey] = math.clamp(Settings[settingKey] + delta, minVal, maxVal)
+                refresh()
+                runCallback(settingKey)
+            end))
+        end
+        stepButton("–", -118, -inc)
+        stepButton("+", -38, inc)
         table.insert(App.uiRefreshers, refresh)
         refresh()
     end
@@ -818,6 +730,7 @@ do
     end
 
     local function addInfo(tabObj, text)
+        tabObj.grid = nil
         local row = Instance.new("Frame")
         row.Size = UDim2.new(1, 0, 0, 38)
         row.BackgroundColor3 = Theme.Surface
@@ -848,6 +761,7 @@ do
     -- Tab 1: Combat
     addSection(combatTab, "Auto Parry")
     addToggle(combatTab, "Auto Parry", "AutoParry")
+    addToggle(combatTab, "Parry V2 (Prediksi + Ping)", "ParryV2")
     addToggle(combatTab, "Range Circle", "DrawCircle")
     addStepper(combatTab, "Parry Max Range", "ParryRange", 6, 18, " st", 1)
     addStepper(combatTab, "Parry Speed", "ParrySpeed", 1, 100, "", 5)
@@ -871,6 +785,7 @@ do
     addToggle(playerEspTab, "Veil Spear Trajectory (Enemy)", "spearTrajectory")
     addToggle(playerEspTab, "Veil Spear Trajectory (Mine)", "mySpearTrajectory")
     addToggle(playerEspTab, "Survivor Items", "showSurvivorItems")
+    addToggle(playerEspTab, "Debug Item Cooldown", "ItemCdDebug")
 
     addSection(playerEspTab, "Chams")
     addToggle(playerEspTab, "Player Chams", "chamsEnabled")
@@ -1983,49 +1898,51 @@ pcall(function()
         end
     end
 
-    local function pressSkillCheckInput(isTrap)
+    -- Tekan tombol "action" mobile tanpa input keyboard/mouse
+    local function tapMobileAction()
         local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        local firedMobile = false
+        local survMob = pg and pg:FindFirstChild("Survivor-mob")
+        local controls = survMob and survMob:FindFirstChild("Controls")
+        local btn = controls and controls:FindFirstChild("action")
+        if not btn then return end
 
-        if pg and Helpers.isMobile() then
-            local survMob = pg:FindFirstChild("Survivor-mob")
-            local controls = survMob and survMob:FindFirstChild("Controls")
-            local actionBtn = controls and controls:FindFirstChild("action")
-            if actionBtn and actionBtn.Visible then
-                if type(getconnections) == "function" then
-                    pcall(function()
-                        local conns = getconnections(actionBtn.MouseButton1Down)
-                        if type(conns) == "table" and #conns > 0 then
-                            if type(firesignal) == "function" then
-                                firesignal(actionBtn.MouseButton1Down, 0, 0)
-                                firedMobile = true
-                                task.delay(0.03, function() pcall(firesignal, actionBtn.MouseButton1Up, 0, 0) end)
-                            else
-                                for _, conn in ipairs(conns) do
-                                    conn:Fire(0, 0)
-                                    firedMobile = true
-                                end
-                                task.delay(0.03, function()
-                                    pcall(function()
-                                        for _, conn in ipairs(getconnections(actionBtn.MouseButton1Up)) do
-                                            conn:Fire(0, 0)
-                                        end
-                                    end)
-                                end)
-                            end
-                        end
-                    end)
-                elseif type(firesignal) == "function" then
-                    pcall(function()
-                        firesignal(actionBtn.MouseButton1Down, 0, 0)
-                        firedMobile = true
-                        task.delay(0.03, function() pcall(firesignal, actionBtn.MouseButton1Up, 0, 0) end)
-                    end)
-                end
-            end
+        local hasConn = false
+        if type(getconnections) == "function" then
+            pcall(function() hasConn = #getconnections(btn.MouseButton1Down) > 0 end)
         end
 
-        if firedMobile and not isTrap then return end
+        if type(firesignal) == "function" and (hasConn or type(getconnections) ~= "function") then
+            pcall(function()
+                firesignal(btn.MouseButton1Down, 0, 0)
+                task.delay(0.03, function() pcall(firesignal, btn.MouseButton1Up, 0, 0) end)
+            end)
+        elseif hasConn then
+            pcall(function()
+                for _, conn in ipairs(getconnections(btn.MouseButton1Down)) do conn:Fire(0, 0) end
+                task.delay(0.03, function()
+                    pcall(function()
+                        for _, conn in ipairs(getconnections(btn.MouseButton1Up)) do conn:Fire(0, 0) end
+                    end)
+                end)
+            end)
+        elseif VirtualInputManager then
+            -- cadangan: sentuhan layar, bukan keyboard
+            pcall(function()
+                local inset = game:GetService("GuiService"):GetGuiInset()
+                local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2 + inset
+                VirtualInputManager:SendTouchEvent(8, 0, pos.X, pos.Y)
+                task.delay(0.03, function()
+                    pcall(function() VirtualInputManager:SendTouchEvent(8, 2, pos.X, pos.Y) end)
+                end)
+            end)
+        end
+    end
+
+    local function pressSkillCheckInput(isTrap)
+        if Helpers.isMobile() then
+            tapMobileAction()
+            return
+        end
 
         local kb = LocalPlayer:GetAttribute("kb_skillcheck")
         if kb == "MouseButton1" and VirtualInputManager then
@@ -2356,9 +2273,11 @@ pcall(function()
                     or (conTrapPrompt ~= nil and conTrapPrompt.Visible == true)
 
                 if not alreadyFreeing then
-                    if mobAction and mobAction.Visible and type(firesignal) == "function" then
-                        skillState.lastTrapTry = now
-                        pcall(function() firesignal(mobAction.MouseButton1Down, 0, 0) end)
+                    if Helpers.isMobile() then
+                        if mobAction and mobAction.Visible then
+                            skillState.lastTrapTry = now
+                            tapMobileAction()
+                        end
                     elseif hasPrompt then
                         skillState.lastTrapTry = now
                         if LocalPlayer:GetAttribute("clickhold") ~= true then
@@ -2827,6 +2746,74 @@ pcall(function()
             end
         end
     end)
+
+    -- Cooldown item dari sisi pengamat (remote item sering hanya dikirim ke pemiliknya):
+    -- baca animasi pakai item yang tereplikasi ke semua client.
+    ;(function()
+        local watched = setmetatable({}, { __mode = "k" })
+        local lastScan = 0
+
+        local function currentItem(plr)
+            local st = V.itemCooldowns[plr]
+            local name = st and st.item
+            if not name or name == "" then name = plr:GetAttribute("EquippedItem") end
+            return name and tostring(name) or ""
+        end
+
+        local function isUseAnim(plr, itemName, id)
+            local items = ReplicatedStorage:FindFirstChild("Items")
+            local roots = {}
+            if items and items:FindFirstChild(itemName) then table.insert(roots, items[itemName]) end
+            if plr.Character and plr.Character:FindFirstChild(itemName) then
+                table.insert(roots, plr.Character[itemName])
+            end
+            for _, root in ipairs(roots) do
+                local all = root:GetDescendants()
+                table.insert(all, root)
+                for _, obj in ipairs(all) do
+                    local value = obj:GetAttribute("useanim")
+                    if not value and obj:IsA("Animation") then
+                        local n = obj.Name:lower()
+                        if n:find("use") or n:find("parry") or n:find("shoot") or n:find("throw") or n:find("fire") then
+                            value = obj.AnimationId
+                        end
+                    end
+                    if value and tostring(value):match("%d+") == id then return true end
+                end
+            end
+            return false
+        end
+
+        local function watch(plr, char)
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            local animator = hum and hum:FindFirstChildOfClass("Animator")
+            if not animator or watched[animator] then return end
+            watched[animator] = true
+            track(animator.AnimationPlayed:Connect(function(anim)
+                local id = anim.Animation and anim.Animation.AnimationId:match("%d+")
+                if not id then return end
+                local itemName = currentItem(plr)
+                if Settings.ItemCdDebug then
+                    print(("[ItemCD] %s item=%s anim=%s nama=%s"):format(plr.Name, itemName, id, anim.Animation.Name))
+                end
+                local cd = ITEM_COOLDOWNS[itemName]
+                if not cd or cd <= 0 or not isUseAnim(plr, itemName, id) then return end
+                local st = V.itemCooldowns[plr]
+                if st and st.cdUntil and st.cdUntil > tick() then return end
+                setPlayerItemState(plr, itemName, cd, false)
+            end))
+        end
+
+        track(RunService.Heartbeat:Connect(function()
+            if App.destroyed or not Settings.showSurvivorItems or tick() - lastScan < 1 then return end
+            lastScan = tick()
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= LocalPlayer and plr.Character and not Helpers.isKillerPlayer(plr, plr.Character) then
+                    watch(plr, plr.Character)
+                end
+            end
+        end))
+    end)()
 
     local function destroyMapEntry(tbl, key)
         if tbl[key] then
@@ -7195,6 +7182,70 @@ end
 ) table["insert"](c, u)
 end
 ) table["insert"](c, vc)
+-- ===== AUTO PARRY V2: prediksi posisi + kompensasi ping =====
+-- Kalau animasi serang mulai saat killer masih di luar jangkauan (lunge),
+-- ayunannya terus dipantau dan parry ditekan sebelum dia sampai.
+;(function()
+    local pending = setmetatable({}, { __mode = "k" })
+    local hooked = setmetatable({}, { __mode = "k" })
+    local lastScan = 0
+
+    local function hook(model)
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        local animator = hum and hum:FindFirstChildOfClass("Animator")
+        if not animator or hooked[animator] then return end
+        hooked[animator] = true
+        table.insert(c, animator.AnimationPlayed:Connect(function(track)
+            if not Settings.AutoParry or not Settings.ParryV2 then return end
+            local ok, isAttack, _, ignore = pcall(FF, track, model)
+            if ok and isAttack and not ignore then
+                pending[model] = { track = track, expire = tick() + 0.65 }
+            end
+        end))
+    end
+
+    local function step()
+        if not Settings.AutoParry or not Settings.ParryV2 or t(N) or Fc() then return end
+        local now = tick()
+        if now - lastScan >= 0.5 then
+            lastScan = now
+            for _, p in ipairs(o:GetPlayers()) do
+                if p ~= N and p.Character and t(p) then hook(p.Character) end
+            end
+        end
+
+        local ch = N.Character
+        local me = ch and ch:FindFirstChild("HumanoidRootPart")
+        if not me then return end
+
+        local ok, ping = pcall(N.GetNetworkPing, N)
+        local lead = math.clamp((ok and ping or 0.05) * 2 + 0.06, 0.08, 0.3)
+
+        for model, info in pairs(pending) do
+            local kr = model:FindFirstChild("HumanoidRootPart")
+            if now > info.expire or not kr or not info.track.IsPlaying
+                or model:GetAttribute("IsStunned") == true or model:GetAttribute("IsCarrying") == true then
+                pending[model] = nil
+            else
+                local offset = (kr.Position + kr.AssemblyLinearVelocity * lead)
+                    - (me.Position + me.AssemblyLinearVelocity * lead)
+                local predicted = Vector3.new(offset.X, 0, offset.Z).Magnitude
+                local dist = dF(me, kr)
+                if dist and math.abs(offset.Y) < 7 then
+                    local near = math.min(dist, predicted)
+                    if near <= hF(model, kr, me, false, false) and AF(kr, me, near) and T() then
+                        pending[model] = nil
+                        uF(kr.Position, kr)
+                    end
+                end
+            end
+        end
+    end
+
+    table.insert(c, RunService.Heartbeat:Connect(function()
+        if not App.destroyed then pcall(step) end
+    end))
+end)()
 end
 ))()
 end
